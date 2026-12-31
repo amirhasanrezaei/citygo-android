@@ -88,6 +88,44 @@ test('resending during the validity window makes even a repeated random draw unu
   assert.equal((await post('/otp/verify', { phone: number, code: codes.get(number) })).status, 200);
 });
 
+test('five logout and login cycles revoke the old session for the same or a different account', async t => {
+  const { db, login, post, request } = await fixture(t);
+  let token = await login(1);
+  for (const account of [1, 6, 6, 4, 1]) {
+    assert.equal((await post('/logout', {}, token)).status, 200);
+    assert.equal((await request('/me', { token })).status, 401);
+    assert.equal(db.prepare('SELECT count(*) AS total FROM sessions').get().total, 0);
+    const nextToken = await login(account);
+    assert.notEqual(nextToken, token);
+    assert.equal((await request('/me', { token: nextToken })).data.phone, phone(account));
+    assert.equal(db.prepare('SELECT count(*) AS total FROM sessions').get().total, 1);
+    token = nextToken;
+  }
+});
+
+test('losing the successful OTP verification response still consumes the code and creates one session', async t => {
+  const { api, db, codes, post, login, request } = await fixture(t);
+  const number = phone(6);
+  assert.equal((await post('/otp/request', { phone: number })).status, 200);
+  const payload = { phone: number, code: codes.get(number) };
+  api.prependOnceListener('request', (incoming, outgoing) => {
+    assert.equal(incoming.url, '/otp/verify');
+    outgoing.end = () => outgoing.destroy();
+  });
+  await assert.rejects(post('/otp/verify', payload), /fetch failed/);
+  assert.equal(db.prepare('SELECT count(*) AS total FROM otp WHERE phone=?').get(number).total, 0);
+  const committed = db.prepare('SELECT token_hash,account_id FROM sessions').all();
+  assert.equal(committed.length, 1);
+  assert.equal(committed[0].account_id, 6);
+  const replay = await post('/otp/verify', payload);
+  assert.equal(replay.status, 400);
+  assert.equal(replay.data.error, 'otp_expired');
+  assert.deepEqual(db.prepare('SELECT token_hash,account_id FROM sessions').all(), committed);
+
+  const recovered = await login(6);
+  assert.equal((await request('/me', { token: recovered })).data.phone, number);
+});
+
 test('anonymous and wrong-role API calls are rejected for catalog, cart and menu operations', async t => {
   const { login, request } = await fixture(t);
   assert.equal((await request('/wallet')).status, 401);

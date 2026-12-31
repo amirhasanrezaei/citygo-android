@@ -8,11 +8,13 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.citygo.app.data.Api
+import com.citygo.app.domain.CityGoError
 import com.citygo.app.domain.CityGoRepository
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.FixMethodOrder
 import org.junit.Rule
 import org.koin.core.component.KoinComponent
@@ -27,6 +29,67 @@ class PhaseOneDeviceTest : KoinComponent {
     private val repository: CityGoRepository by inject()
     private val api: Api by inject()
     @get:Rule val device = createAndroidComposeRule<MainActivity>()
+
+    @Test fun authenticationSurvivesFiveLogoutLoginCyclesWithoutReusingClosedSockets() {
+        configureOrigin()
+        setAuthenticationFault("closed-idle")
+        try {
+            signIn("09120000001")
+            exists("Hello, Nika Ahmadi")
+            for ((index, account) in listOf(
+                "09120000001" to "Nika Ahmadi", "09120000006" to "Kian Rahimi",
+                "09120000006" to "Kian Rahimi", "09120000004" to "Sara Moradi",
+                "09120000001" to "Nika Ahmadi",
+            ).withIndex()) {
+                val old = runBlocking { requireNotNull(repository.preferences.first().session) }
+                signOut()
+                val revoked = runBlocking {
+                    runCatching { api.call(old.origin, "me", old.token) }.exceptionOrNull()
+                }
+                assertEquals(401, (revoked as? CityGoError)?.status)
+                if (index == 0) {
+                    device.activityRule.scenario.recreate()
+                    exists("Sign in to CityGo")
+                }
+                signIn(account.first)
+                exists("Hello, ${account.second}")
+            }
+            signOut()
+        } finally {
+            setAuthenticationFault("none")
+        }
+    }
+
+    @Test fun authenticationVerifyLostResponseConsumesOnceWithoutAnAutomaticReplay() {
+        configureOrigin()
+        val phone = "+989120000005"
+        val before = authenticationState(phone)
+        setField("Mobile number", "09120000005")
+        tap("Send code")
+        waitFor("Verification code")
+        setAuthenticationFault("lost-verify")
+        setField("Verification code", "135790")
+        tap("Verify and sign in")
+        exists("The connection was interrupted. Try again.")
+        assertNull(runBlocking { repository.preferences.first().session })
+        val committed = authenticationState(phone)
+        assertEquals(0, committed.getInt("codes"))
+        assertEquals(before.getInt("sessions") + 1, committed.getInt("sessions"))
+        assertEquals(before.getInt("verificationRequests") + 1, committed.getInt("verificationRequests"))
+
+        tap("Verify and sign in")
+        exists("This code has expired. Request a new one.")
+        assertEquals(committed.getInt("sessions"), authenticationState(phone).getInt("sessions"))
+    }
+
+    private fun setAuthenticationFault(fault: String) = runBlocking {
+        api.call(testOrigin, "fixture/authentication-fault", method = "POST", params = mapOf("fault" to fault))
+        Unit
+    }
+
+    private fun authenticationState(phone: String) = runBlocking {
+        api.call(testOrigin, "fixture/authentication-state", params = mapOf("phone" to phone))
+    }
 
     @Test fun catalogShowsEachBranchOnceAcrossPagesRefreshAndNavigation() {
         configureOrigin()

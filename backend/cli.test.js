@@ -64,6 +64,8 @@ test('the development CLI recovers after a real outage and preserves login and w
   const receipt = await call('/wallet/topup', { amount: 100_000 }, headers);
   await stop(first.child);
   await assert.rejects(call('/health'), /fetch failed/);
+  await assert.rejects(call('/otp/request', { phone }), /fetch failed/);
+  await assert.rejects(call('/otp/verify', { phone, code: '000000' }), /fetch failed/);
 
   await start(first.assignedPort);
   assert.deepEqual(await call('/health'), { ok: true });

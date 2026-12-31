@@ -14,10 +14,16 @@ const droppedWalletKeys = new Set();
 const droppedSearches = new Map();
 const catalogPages = { restaurants: [], foods: [] };
 const warmedSockets = new WeakSet();
+const seenSockets = new WeakSet();
+const authenticationWrites = new Set(['/otp/request', '/otp/verify', '/logout']);
+let authenticationFault;
+let verificationRequests = 0;
 let timedOutSearch = false;
 let catalogOffline = false;
 api.on('request', (request, response) => {
   const url = new URL(request.url, 'http://127.0.0.1');
+  const reused = seenSockets.has(request.socket);
+  seenSockets.add(request.socket);
   const query = url.searchParams.get('q');
   const trace = request.headers['x-citygo-trace'];
   const reply = (data, status = 200) => {
@@ -26,6 +32,43 @@ api.on('request', (request, response) => {
   };
   const fault = (kind, status = null) =>
     console.log(JSON.stringify({ trace, method: request.method, path: url.pathname, kind, status }));
+  if (request.method === 'POST' && url.pathname === '/fixture/authentication-fault') {
+    authenticationFault = url.searchParams.get('fault');
+    reply({});
+    return;
+  }
+  if (url.pathname === '/fixture/authentication-state') {
+    const phone = url.searchParams.get('phone');
+    const sessions = db.prepare(`SELECT count(*) AS total FROM sessions
+      JOIN accounts ON accounts.id=sessions.account_id WHERE accounts.phone=?`).get(phone).total;
+    const codes = db.prepare('SELECT count(*) AS total FROM otp WHERE phone=?').get(phone).total;
+    reply({ sessions, codes, verificationRequests });
+    return;
+  }
+  if (request.method === 'POST' && authenticationWrites.has(url.pathname)) {
+    if (url.pathname === '/otp/verify') verificationRequests++;
+    if (authenticationFault === 'closed-idle' && reused) {
+      fault('auth_stale_socket');
+      response.destroy();
+      return;
+    }
+    if (authenticationFault === 'retry-after' && url.pathname === '/otp/verify') {
+      authenticationFault = undefined;
+      fault('auth_http_503', 503);
+      response.setHeader('Retry-After', '0');
+      reply({ error: 'server_error' }, 503);
+      return;
+    }
+    if (authenticationFault === 'lost-verify' && url.pathname === '/otp/verify') {
+      authenticationFault = undefined;
+      const end = response.end.bind(response);
+      response.end = payload => {
+        if (response.statusCode !== 200) return end(payload);
+        fault('auth_verify_committed_response_lost', 200);
+        response.destroy();
+      };
+    }
+  }
   if (url.pathname === '/fixture/pages') {
     reply(catalogPages);
     return;

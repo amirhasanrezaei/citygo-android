@@ -8,13 +8,16 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.Connection
+import okhttp3.ConnectionPool
 import okhttp3.EventListener
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import okio.BufferedSink
 import org.json.JSONObject
 import java.io.EOFException
 import java.io.IOException
@@ -26,6 +29,7 @@ import java.net.Proxy
 import java.net.SocketException
 import java.net.UnknownHostException
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -66,6 +70,13 @@ class Api(client: OkHttpClient) {
             }
         }.build()
 
+    // OTP delivery, verification, and logout are single-attempt writes. Give them a
+    // separate pool that never retains idle sockets rather than replaying a POST on EOF.
+    private val authenticationHttp = http.newBuilder()
+        .connectionPool(ConnectionPool(0, 1, TimeUnit.MINUTES))
+        .retryOnConnectionFailure(false)
+        .build()
+
     suspend fun call(
         origin: String, path: String, token: String? = null, method: String = "GET",
         body: JSONObject? = null, params: Map<String, String> = emptyMap(), key: String? = null,
@@ -83,14 +94,17 @@ class Api(client: OkHttpClient) {
                     "pooled=${attempt.reusedConnection} retried=${attempt.retried} $result")
             }
         }
+        val authenticationWrite = method == "POST" && path in AUTHENTICATION_WRITES
+        val payload = if (method == "GET") null else (body ?: JSONObject()).toString().toRequestBody(JSON)
         val request = Request.Builder().url(url).apply {
             tag(Attempt::class.java, attempt)
             trace?.let { header("X-CityGo-Trace", it) }
             token?.let { header("Authorization", "Bearer $it") }
             key?.let { header("Idempotency-Key", it) }
-            method(method, if (method == "GET") null else (body ?: JSONObject()).toString().toRequestBody(JSON))
+            method(method, if (authenticationWrite) requireNotNull(payload).oneShot() else payload)
         }.build()
-        val call = http.newCall(request)
+        val transport = if (authenticationWrite) authenticationHttp else http
+        val call = transport.newCall(request)
         continuation.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
@@ -121,7 +135,15 @@ class Api(client: OkHttpClient) {
     private companion object {
         const val TAG = "CityGoHttp"
         val JSON = "application/json; charset=utf-8".toMediaType()
+        val AUTHENTICATION_WRITES = setOf("otp/request", "otp/verify", "logout")
     }
+}
+
+private fun RequestBody.oneShot() = object : RequestBody() {
+    override fun contentType() = this@oneShot.contentType()
+    override fun contentLength() = this@oneShot.contentLength()
+    override fun isOneShot() = true
+    override fun writeTo(sink: BufferedSink) = this@oneShot.writeTo(sink)
 }
 
 private fun IOException.connectionDropped() = this is EOFException || cause is EOFException || this is SocketException

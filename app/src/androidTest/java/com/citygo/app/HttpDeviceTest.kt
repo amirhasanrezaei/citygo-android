@@ -5,6 +5,7 @@ import com.citygo.app.data.Api
 import com.citygo.app.domain.CityGoError
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -46,6 +47,24 @@ class HttpDeviceTest {
         val offline = expectError { api.call("http://127.0.0.1:$unusedPort", "health") }
         assertEquals("offline", offline.code)
         assertEquals(0, offline.status)
+    }
+
+    @Test fun authenticationWritesReportRealOutagesAndDoNotFollowRetryAfter() = runBlocking {
+        val phone = JSONObject().put("phone", "09120000004")
+        val unusedPort = ServerSocket(0).use { it.localPort }
+        for (path in listOf("otp/request", "otp/verify", "logout")) {
+            val failure = expectError { api.call("http://127.0.0.1:$unusedPort", path, method = "POST", body = phone) }
+            assertEquals("offline", failure.code)
+            assertEquals(0, failure.status)
+        }
+        api.call(origin, "otp/request", method = "POST", body = phone)
+        api.call(origin, "fixture/authentication-fault", method = "POST", params = mapOf("fault" to "retry-after"))
+        val verification = JSONObject(phone.toString()).put("code", "135790")
+        val serviceError = expectError { api.call(origin, "otp/verify", method = "POST", body = verification) }
+        assertEquals(503, serviceError.status)
+        val signedIn = api.call(origin, "otp/verify", method = "POST", body = verification)
+        api.call(origin, "logout", token = signedIn.getString("token"), method = "POST")
+        Unit
     }
 
     private suspend fun expectError(call: suspend () -> Unit): CityGoError {
