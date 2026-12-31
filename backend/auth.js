@@ -1,4 +1,4 @@
-﻿import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { transaction } from './database.js';
 import { fail } from './validation.js';
 
@@ -14,12 +14,12 @@ export function phoneNumber(value) {
   return phone;
 }
 
-export function authentication(db, { otpSecret, sendOtp, now = Date.now, ttl = 180_000, resend = 30_000 }) {
+export function authentication(db, { otpSecret, sendOtp, now = Date.now, generateCode = () => randomInt(1_000_000), ttl = 180_000, resend = 30_000 }) {
   const digest = (phone, code) => createHmac('sha256', otpSecret).update(`${phone}:${code}`).digest('hex');
   return {
     async request(value) {
       const phone = phoneNumber(value);
-      const code = String(randomInt(1_000_000)).padStart(6, '0');
+      const code = String(generateCode()).padStart(6, '0');
       const signature = digest(phone, code);
       transaction(db, () => {
         const previous = db.prepare('SELECT resend FROM otp WHERE phone=?').get(phone);
@@ -61,7 +61,7 @@ export function authentication(db, { otpSecret, sendOtp, now = Date.now, ttl = 1
 }
 
 export function smsSender(env, development) {
-  if (development && !env.SMS_IR_KEY) return async (phone, code) => console.log(`DEV OTP ${phone}: ${code}`);
+  if (development) return async (phone, code) => console.log(`DEV OTP ${phone}: ${code}`);
   if (!env.SMS_IR_KEY || !Number(env.SMS_IR_TEMPLATE)) throw new Error('Set SMS_IR_KEY and SMS_IR_TEMPLATE');
   return async (phone, code) => {
     const response = await fetch('https://api.sms.ir/v1/send/verify', {

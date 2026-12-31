@@ -1,10 +1,11 @@
-﻿import assert from 'node:assert/strict';
+import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { test } from 'node:test';
 import { hash, phoneNumber } from './auth.js';
 import { openDatabase } from './database.js';
 import { queueNotifications } from './notifications.js';
 import { createApi } from './server.js';
+import { postTransaction } from './wallet.js';
 
 const phone = index => `+98912000000${index}`;
 
@@ -142,11 +143,12 @@ test('withdrawal test endpoint is absent outside development', async t => {
 });
 
 test('notification delivery and acknowledgement are session-scoped after account switching', async t => {
-  const { db, login, post, request } = await fixture(t);
+  const { db, login, post, request, advance } = await fixture(t);
   const a = await login(1);
   await post('/notifications/test', { delay: 0 }, a);
   assert.equal((await request('/notifications', { token: a })).data.items.length, 1);
-  const otherDevice = await fixtureOtherDeviceLogin(post, db);
+  advance(31_000);
+  const otherDevice = await login(1);
   await post('/logout', {}, a);
   const b = await login(4);
   queueNotifications(db, [a, b, otherDevice].map(token => ({ token_hash: hash(token) })));
@@ -157,11 +159,25 @@ test('notification delivery and acknowledgement are session-scoped after account
   assert.equal((await request('/notifications', { token: b })).data.items.length, 1);
 });
 
-async function fixtureOtherDeviceLogin(post, db) {
-  // A second device for the old account remains signed in when the first logs out.
-  db.prepare('DELETE FROM otp WHERE phone=?').run(phone(1));
-  const token = 'a'.repeat(64);
-  const { id } = db.prepare('SELECT id FROM accounts WHERE phone=?').get(phone(1));
-  db.prepare('INSERT INTO sessions(token_hash,account_id) VALUES (?,?)').run(hash(token), id);
-  return token;
-}
+test('wallet rolls back a balance change when the ledger write fails', () => {
+  const db = openDatabase(':memory:', true);
+  try {
+    db.exec("CREATE TRIGGER fail_ledger BEFORE INSERT ON ledger BEGIN SELECT RAISE(ABORT, 'test failure'); END;");
+    assert.throws(() => postTransaction(db, 1, 'topup', 100000, 'failed-operation'), /test failure/);
+    assert.equal(db.prepare('SELECT balance FROM accounts WHERE id=1').get().balance, 0);
+    assert.equal(db.prepare('SELECT count(*) AS count FROM ledger').get().count, 0);
+  } finally {
+    db.close();
+  }
+});
+
+test('simultaneous repeats of the same top-up key return the same receipt', async t => {
+  const { post, login, request } = await fixture(t);
+  const token = await login(1);
+  const responses = await Promise.all(Array.from({ length: 8 }, () =>
+    post('/wallet/topup', { amount: 100000 }, token, 'identical-topup')));
+  for (const response of responses) assert.deepEqual(response.data, responses[0].data);
+  const { data } = await request('/wallet', { token });
+  assert.equal(data.balance, 100000);
+  assert.equal(data.items.length, 1);
+});
