@@ -1,0 +1,14 @@
+.gradle/
+**/build/
+.idea/
+local.properties
+*.apk
+*.aab
+*.jks
+*.keystore
+.env
+.env.*
+!.env.example
+node_modules/
+google-services.json
+mobileProjectPhase1.pdf
