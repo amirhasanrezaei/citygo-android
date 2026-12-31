@@ -135,6 +135,53 @@ test('restaurant paging, invalid quantities, and existing cart repricing and clo
   assert.equal(reduced.valid, false);
 });
 
+test('catalog pages preserve every ordered ID and distinguish seed branches', async t => {
+  const { db, login, request } = await fixture(t);
+  const token = await login(1);
+  for (const [type, query, limit, sql] of [
+    ['restaurants', '', 15, 'SELECT id FROM restaurants ORDER BY id'],
+    ['foods', '', 15, 'SELECT id FROM foods WHERE deleted=0 ORDER BY id'],
+    ['restaurants', 'Cedar', 1, "SELECT id FROM restaurants WHERE name LIKE '%Cedar%' ORDER BY id"],
+    ['foods', 'pizza', 10, "SELECT id FROM foods WHERE name LIKE '%pizza%' AND deleted=0 ORDER BY id"],
+  ]) {
+    const expected = db.prepare(sql).all().map(row => row.id);
+    const rows = [];
+    for (let offset = 0; offset < expected.length; offset += limit) {
+      const path = `/search?type=${type}&q=${query}&limit=${limit}&offset=${offset}`;
+      const { status, data } = await request(path, { token });
+      assert.equal(status, 200);
+      assert.deepEqual(data.items.map(row => row.id), expected.slice(offset, offset + limit));
+      assert.equal(data.next, offset + limit < expected.length ? offset + limit : null);
+      assert.deepEqual((await request(path, { token })).data, data);
+      rows.push(...data.items);
+    }
+    assert.ok(expected.length > 2 * limit);
+    assert.equal(new Set(rows.map(row => row.id)).size, expected.length);
+    if (query === 'Cedar') assert.equal(new Set(rows.map(row => row.address)).size, 4);
+    if (query === 'pizza') {
+      const restaurants = new Map(db.prepare('SELECT id,address FROM restaurants').all().map(row => [row.id, row.address]));
+      assert.ok(rows.every(row => row.restaurantAddress === restaurants.get(row.restaurantId)));
+      assert.equal(new Set(rows.map(row => `${row.restaurantName} · ${row.restaurantAddress}`)).size, 32);
+    }
+  }
+});
+
+test('reopening the development database does not reseed the catalog', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'citygo-catalog-qa-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const path = join(directory, 'qa.sqlite');
+  for (let opening = 0; opening < 2; opening++) {
+    const db = openDatabase(path, true);
+    try {
+      assert.equal(db.prepare('SELECT count(*) AS total FROM restaurants').get().total, 32);
+      assert.equal(db.prepare('SELECT count(*) AS total FROM foods').get().total, 192);
+      assert.equal(db.prepare('SELECT count(*) AS total FROM development_seed').get().total, 1);
+    } finally {
+      db.close();
+    }
+  }
+});
+
 test('invalid wallet amounts do not create a ledger entry or affect the balance', async t => {
   const { login, post, request } = await fixture(t);
   const token = await login(1);

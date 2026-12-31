@@ -70,6 +70,7 @@ class AndroidRepository(
     }
 
     override fun search(session: Session, query: String, type: SearchType) = pages<CatalogItem>(
+        config = DISCOVERY_PAGE,
         fetch = { offset, limit ->
             if (offset == 0 && query.isNotBlank()) delay(250)
             call(session, "search", params = params(offset, limit) + mapOf("q" to query, "type" to type.apiValue))
@@ -134,8 +135,11 @@ class AndroidRepository(
 
     private companion object {
         val PAGE = PagingConfig(pageSize = 15, enablePlaceholders = false, initialLoadSize = 15)
+        val DISCOVERY_PAGE = PagingConfig(pageSize = 15, prefetchDistance = 3, enablePlaceholders = false, initialLoadSize = 15)
         fun params(offset: Int, limit: Int) = mapOf("offset" to offset.toString(), "limit" to limit.toString())
-        fun <T : Any> pages(fetch: suspend (Int, Int) -> JSONObject, decode: (JSONObject) -> T) = Pager(PAGE) {
+        fun <T : Any> pages(
+            config: PagingConfig = PAGE, fetch: suspend (Int, Int) -> JSONObject, decode: (JSONObject) -> T,
+        ) = Pager(config) {
             object : PagingSource<Int, T>() {
                 override fun getRefreshKey(state: PagingState<Int, T>): Int? = null
                 override suspend fun load(params: LoadParams<Int>): LoadResult<Int, T> = try {
@@ -157,6 +161,7 @@ internal fun <T> JSONObject.items(decode: (JSONObject) -> T): List<T> = getJSONA
 private fun JSONObject.restaurant() = Restaurant(getLong("id"), getString("name"), getString("description"),
     getString("address"), getInt("open") == 1, getLong("version"), getLong("updatedAt"))
 private fun JSONObject.food() = Food(getLong("id"), getLong("restaurantId"), getString("restaurantName"), getString("name"),
-    getString("description"), getLong("price"), getInt("available") == 1, getInt("open") == 1, getLong("version"))
+    getString("description"), getLong("price"), getInt("available") == 1, getInt("open") == 1, getLong("version"),
+    optString("restaurantAddress"))
 private fun JSONObject.cart() = Cart(items { CartLine(it.food(), it.getInt("quantity"), it.getInt("deleted") == 1) },
     getLong("total"), getBoolean("valid"))

@@ -1,4 +1,5 @@
 ﻿import { createServer } from 'node:http';
+import { performance } from 'node:perf_hooks';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { authentication, hash, smsSender } from './auth.js';
@@ -95,6 +96,18 @@ export function createApi(db, options) {
 
   return createServer(async (request, response) => {
     const requestId = randomUUID();
+    if (options.traceHttp) {
+      const started = performance.now();
+      const trace = request.headers['x-citygo-trace'];
+      const validTrace = typeof trace === 'string' && /^[a-f0-9-]{36}$/.test(trace);
+      response.once('close', () => {
+        console.log(JSON.stringify({
+          method: request.method, path: request.url.split('?')[0], requestId,
+          trace: validTrace ? trace : undefined, status: response.headersSent ? response.statusCode : null,
+          finished: response.writableFinished, elapsedMs: Math.round(performance.now() - started),
+        }));
+      });
+    }
     const send = (status, value) => {
       response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8',
         'Cache-Control': 'no-store', 'X-Request-Id': requestId });
@@ -117,7 +130,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (!development && (env.OTP_SECRET?.length ?? 0) < 32) throw new Error('Set OTP_SECRET (32+ characters)');
   const sendOtp = smsSender(env, development);
   const db = openDatabase(env.CITYGO_DB ?? (development ? 'citygo-dev.sqlite' : 'citygo.sqlite'), development);
-  const server = createApi(db, { development, sendOtp, otpSecret: env.OTP_SECRET ?? randomBytes(32) });
+  const server = createApi(db, { development, sendOtp, otpSecret: env.OTP_SECRET ?? randomBytes(32),
+    traceHttp: env.CITYGO_HTTP_TRACE === '1' });
   startPushDispatcher(db, env.FCM_PROJECT_ID);
   server.listen(Number(env.PORT ?? 8080), env.HOST ?? '127.0.0.1', () => {
     console.log(`CityGo API listening on ${server.address().address}:${server.address().port}`);

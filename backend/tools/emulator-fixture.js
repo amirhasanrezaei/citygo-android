@@ -6,20 +6,47 @@ import { createApi } from '../server.js';
 const db = openDatabase(':memory:', true);
 const api = createApi(db, {
   development: true, otpSecret: 'emulator-fixture-only', generateCode: () => 135790,
-  sendOtp: async () => {}, resend: 0,
+  sendOtp: async () => {}, resend: 0, traceHttp: true,
 });
 const [handleApi] = api.listeners('request');
 api.removeListener('request', handleApi);
 const droppedWalletKeys = new Set();
-const droppedSearches = new Set();
-const restaurantOffsets = new Set();
+const droppedSearches = new Map();
+const catalogPages = { restaurants: [], foods: [] };
+const warmedSockets = new WeakSet();
 let timedOutSearch = false;
 let catalogOffline = false;
 api.on('request', (request, response) => {
   const url = new URL(request.url, 'http://127.0.0.1');
-  if (request.method === 'GET' && url.pathname === '/fixture/restaurant-pages') {
-    response.writeHead(200, { 'Content-Type': 'application/json' });
-    response.end(JSON.stringify({ offsets: [...restaurantOffsets] }));
+  const query = url.searchParams.get('q');
+  const trace = request.headers['x-citygo-trace'];
+  const reply = (data, status = 200) => {
+    response.writeHead(status, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify(data));
+  };
+  const fault = (kind, status = null) =>
+    console.log(JSON.stringify({ trace, method: request.method, path: url.pathname, kind, status }));
+  if (url.pathname === '/fixture/pages') {
+    reply(catalogPages);
+    return;
+  }
+  if (url.pathname === '/fixture/warm') {
+    warmedSockets.add(request.socket);
+    reply({});
+    return;
+  }
+  if (url.pathname === '/fixture/disconnect') {
+    if (warmedSockets.delete(request.socket)) {
+      fault('pooled_disconnect');
+      response.destroy();
+    } else reply({ fresh: true });
+    return;
+  }
+  if (url.pathname === '/fixture/http-error') {
+    const status = Number(url.searchParams.get('status'));
+    fault('non_json_response', status);
+    response.writeHead(status, { 'Content-Type': 'text/plain' });
+    response.end('upstream error');
     return;
   }
   if (request.method === 'POST' && url.pathname === '/fixture/catalog-network') {
@@ -49,27 +76,41 @@ api.on('request', (request, response) => {
       } else end(payload);
     };
   }
-  const query = url.searchParams.get('q');
   if (url.pathname === '/search' && catalogOffline) {
+    fault('catalog_offline');
     response.destroy();
     return;
   }
   if (url.pathname === '/search' && query === 'qa-timeout' && !timedOutSearch) {
     timedOutSearch = true;
+    fault('no_response');
     // Leave the socket open to exercise the Android client's real call timeout.
     return;
   }
-  if (url.pathname === '/search' && url.searchParams.get('type') === 'restaurants') {
-    restaurantOffsets.add(Number(url.searchParams.get('offset')));
+  if (url.pathname === '/search') {
+    const pages = catalogPages[url.searchParams.get('type')];
+    pages?.push({ query, offset: Number(url.searchParams.get('offset')) });
+    if (query?.startsWith('offline-fixture-')) {
+      if (!droppedSearches.has(query)) droppedSearches.set(query, trace);
+      if (droppedSearches.get(query) === trace) {
+        fault('search_disconnect');
+        response.destroy();
+        return;
+      }
+    }
+    if (query === 'qa-stale-error') {
+      setTimeout(() => {
+        fault('stale_error', 503);
+        if (!response.destroyed) reply({ error: 'server_error' }, 503);
+      }, 1200);
+      return;
+    }
+    if (query === 'pizza') {
+      setTimeout(() => { if (!response.destroyed) handleApi(request, response); }, 1200);
+      return;
+    }
   }
-  if (url.pathname === '/search' && query?.startsWith('offline-fixture-') && !droppedSearches.has(query)) {
-    droppedSearches.add(query);
-    response.destroy();
-    return;
-  }
-  const slowSearch = url.pathname === '/search' && query === 'pizza';
-  if (slowSearch) setTimeout(() => handleApi(request, response), 1200);
-  else handleApi(request, response);
+  handleApi(request, response);
 });
 const port = Number(process.env.PORT ?? 8081);
 api.listen(port, '127.0.0.1', () => console.log(`CityGo emulator fixture: http://127.0.0.1:${port}`));

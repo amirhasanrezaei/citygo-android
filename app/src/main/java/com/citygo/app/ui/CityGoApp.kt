@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.LoadState
 import androidx.paging.compose.LazyPagingItems
+import androidx.paging.compose.itemKey
 import com.citygo.app.R
 import com.citygo.app.domain.*
 import java.text.NumberFormat
@@ -82,7 +83,8 @@ fun CityGoApp(model: CityGoViewModel, canNotify: () -> Boolean, wakeNotification
                                 TextButton(onClick = { send(Event.Open(destination)) }, enabled = !state.busy) {
                                     Text(stringResource(title(destination)))
                                 }
-                            } else if (state.screen in setOf(Screen.MENU, Screen.CART, Screen.WALLET)) {
+                            }
+                            if (state.screen in setOf(Screen.EXPLORE, Screen.MENU, Screen.CART, Screen.WALLET)) {
                                 TextButton(onClick = { send(Event.Refresh) }, enabled = !state.busy) { Text(stringResource(R.string.refresh)) }
                             }
                         }, colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface))
@@ -96,7 +98,7 @@ fun CityGoApp(model: CityGoViewModel, canNotify: () -> Boolean, wakeNotification
                         val error = state.error
                         if (error != null && state.editor == null && !state.editingOrigin) {
                             InlineNotice(stringResource(message(error)), Modifier.padding(horizontal = Space.normal),
-                                if (account != null && error in setOf("offline", "server_error", "stale_menu", "food_unavailable") &&
+                                 if (account != null && error in setOf("offline", "timeout", "interrupted", "server_error", "stale_menu", "food_unavailable") &&
                                     state.screen in setOf(Screen.HOME, Screen.CART, Screen.WALLET, Screen.MENU, Screen.PROFILE))
                                     ({ send(Event.Refresh) }) else null)
                         }
@@ -139,6 +141,9 @@ internal fun title(screen: Screen): Int = when (screen) {
 
 internal fun message(code: String): Int = when (code) {
     "offline" -> R.string.offline
+    "timeout" -> R.string.error_timeout
+    "interrupted" -> R.string.error_interrupted
+    "unauthorized" -> R.string.error_unauthorized
     "invalid_phone" -> R.string.error_phone
     "otp_invalid" -> R.string.error_otp_invalid
     "otp_expired" -> R.string.error_otp_expired
@@ -190,9 +195,9 @@ internal fun message(code: String): Int = when (code) {
         shape = MaterialTheme.shapes.medium) { Text(stringResource(label)) }
 }
 
-@Composable internal fun Section(content: @Composable ColumnScope.() -> Unit) {
+@Composable internal fun Section(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large) {
+        modifier = modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large) {
         Column(Modifier.padding(Space.normal), verticalArrangement = Arrangement.spacedBy(Space.small), content = content)
     }
 }
@@ -219,14 +224,15 @@ internal fun message(code: String): Int = when (code) {
 @Composable internal fun localized(value: String): String = if (locale().language == "fa") value.substringAfter(" | ") else value.substringBefore(" | ")
 
 internal fun <T : Any> LazyListScope.paged(
-    data: LazyPagingItems<T>, empty: Int, refresh: (() -> Unit)? = null, content: @Composable (T) -> Unit,
+    data: LazyPagingItems<T>, empty: Int, refresh: (() -> Unit)? = null, key: ((T) -> Any)? = null,
+    content: @Composable (T) -> Unit,
 ) {
     when (val load = data.loadState.refresh) {
         is LoadState.Loading -> if (data.itemCount == 0) item { LoadingPanel() }
         is LoadState.Error -> item { PagingError(load.error, refresh ?: data::retry) }
         is LoadState.NotLoading -> if (data.itemCount == 0) item { Section { Detail(stringResource(empty)) } }
     }
-    items(data.itemCount) { index -> data[index]?.let { content(it) } }
+    items(data.itemCount, key = key?.let { data.itemKey(it) }) { index -> data[index]?.let { content(it) } }
     when (val load = data.loadState.append) {
         is LoadState.Loading -> item { LoadingPanel() }
         is LoadState.Error -> item { PagingError(load.error, refresh ?: data::retry) }

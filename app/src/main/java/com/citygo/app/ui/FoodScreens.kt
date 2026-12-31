@@ -9,6 +9,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.paging.compose.collectAsLazyPagingItems
 import com.citygo.app.R
@@ -36,10 +37,10 @@ import com.citygo.app.domain.*
                     SuggestionChip(onClick = { send(Event.Query(query)) }, label = { Text(query) })
                 }
             }
-            paged(results, R.string.no_results) { item ->
+            paged(results, R.string.no_results, key = ::catalogKey) { item ->
                 when (item) {
                     is Restaurant -> RestaurantCard(item) { send(Event.SelectRestaurant(item.id)) }
-                    is Food -> FoodCard(item) {
+                    is Food -> FoodCard(item, Modifier.testTag(catalogKey(item)), showBranch = true) {
                         Row(horizontalArrangement = Arrangement.spacedBy(Space.small)) {
                             TextButton(onClick = { send(Event.SelectRestaurant(item.restaurantId)) }, enabled = !state.busy) {
                                 Text(stringResource(R.string.view_menu))
@@ -56,11 +57,11 @@ import com.citygo.app.domain.*
 }
 
 @Composable private fun RestaurantCard(restaurant: Restaurant, onClick: () -> Unit) {
-    Card(onClick = onClick, modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large,
+    Card(onClick = onClick, modifier = Modifier.fillMaxWidth().testTag(catalogKey(restaurant)),
+        shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
         Column(Modifier.padding(Space.normal), verticalArrangement = Arrangement.spacedBy(Space.small)) {
-            Heading(localized(restaurant.name))
-            Detail(localized(restaurant.address))
+            Heading(branchLabel(restaurant.name, restaurant.address))
             StatusBadge(restaurant.open, R.string.open, R.string.closed)
             Text(stringResource(R.string.view_menu), color = MaterialTheme.colorScheme.primary,
                 style = MaterialTheme.typography.labelLarge)
@@ -114,10 +115,12 @@ import com.citygo.app.domain.*
     }
 }
 
-@Composable private fun FoodCard(food: Food, actions: @Composable () -> Unit) {
-    Section {
+@Composable private fun FoodCard(
+    food: Food, modifier: Modifier = Modifier, showBranch: Boolean = false, actions: @Composable () -> Unit,
+) {
+    Section(modifier) {
         Heading(localized(food.name))
-        Detail(localized(food.restaurantName))
+        Detail(if (showBranch) branchLabel(food.restaurantName, food.restaurantAddress) else localized(food.restaurantName))
         Detail(localized(food.description))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text(amount(food.price), style = MaterialTheme.typography.titleMedium)
@@ -125,6 +128,13 @@ import com.citygo.app.domain.*
         }
         actions()
     }
+}
+
+private fun catalogKey(item: CatalogItem) = if (item is Food) "food:${item.id}" else "restaurant:${item.id}"
+
+@Composable private fun branchLabel(name: String, address: String): String {
+    val title = localized(name)
+    return if (address.isBlank()) title else stringResource(R.string.catalog_branch, title, localized(address))
 }
 
 @Composable internal fun CartScreen(state: UiState, send: (Event) -> Unit) {

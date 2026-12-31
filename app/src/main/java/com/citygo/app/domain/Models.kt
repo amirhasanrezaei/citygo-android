@@ -26,7 +26,7 @@ data class Restaurant(
 data class Food(
     override val id: Long, val restaurantId: Long, val restaurantName: String,
     val name: String, val description: String, val price: Long, val available: Boolean,
-    val open: Boolean, val version: Long,
+    val open: Boolean, val version: Long, val restaurantAddress: String = "",
 ) : CatalogItem { val orderable get() = available && open }
 data class CartLine(val food: Food, val quantity: Int, val deleted: Boolean) {
     val orderable get() = food.orderable && !deleted

@@ -203,7 +203,7 @@ class CityGoViewModel(private val repository: CityGoRepository, private val save
         loader?.cancel()
         update { copy(screen = screen, restaurantId = restaurantId, restaurant = null, cart = null,
             balance = null, error = null, editor = null, loading = false, editingOrigin = false) }
-        refresh()
+        if (screen != Screen.EXPLORE) refresh()
     }
 
     private fun allowed(screen: Screen, role: Role?): Boolean = when (screen) {
@@ -250,6 +250,7 @@ class CityGoViewModel(private val repository: CityGoRepository, private val save
                 }
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
+                ensureActive()
                 handle(error, session)
             } finally {
                 if (isActive) update { copy(loading = false) }

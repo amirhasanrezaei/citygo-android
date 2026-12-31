@@ -12,34 +12,104 @@ import com.citygo.app.domain.CityGoRepository
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.FixMethodOrder
 import org.junit.Rule
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.junit.runners.MethodSorters
 
 @RunWith(AndroidJUnit4::class)
+@FixMethodOrder(MethodSorters.NAME_ASCENDING)
 class PhaseOneDeviceTest : KoinComponent {
     private val repository: CityGoRepository by inject()
     private val api: Api by inject()
     @get:Rule val device = createAndroidComposeRule<MainActivity>()
 
-    @Test fun signInSearchCartWalletPreferencesAndAccountSwitching() {
+    @Test fun catalogShowsEachBranchOnceAcrossPagesRefreshAndNavigation() {
+        configureOrigin()
+        signIn("09120000006")
+        tap("Explore food")
+        exists("Cedar Kitchen · Tajrish")
+        checkCatalogPages("restaurants", "restaurant", 32)
+        exists("Pomegranate Bistro · Saadatabad")
+        tap("Foods")
+        exists("Saffron chicken kebab")
+        checkCatalogPages("foods", "food", 45)
+        setField("Search", "qa-stale-error")
+        awaitUi("outdated request to start") {
+            catalogRequests("foods").any { it.first == "qa-stale-error" }
+        }
+        tap("Refresh")
+        setField("Search", "Margherita")
+        exists("Margherita pizza")
+        val tag = device.onNodeWithTag("food:2", useUnmergedTree = true)
+        tag.assertIsDisplayed()
+        exists("Cedar Kitchen · Tajrish")
+        val deadline = SystemClock.elapsedRealtime() + 1500
+        device.waitUntil(3000) { SystemClock.elapsedRealtime() >= deadline }
+        device.onAllNodesWithText("Something went wrong. Try again.").assertCountEquals(0)
+        device.onAllNodesWithText("The connection was interrupted. Try again.").assertCountEquals(0)
+        val beforeRefresh = catalogRequests("foods").count { it == ("Margherita" to 0) }
+        tap("Refresh")
+        awaitUi("refreshed food page") {
+            catalogRequests("foods").count { it == ("Margherita" to 0) } > beforeRefresh && tag.isDisplayed()
+        }
+        tap("Back")
+        tap("Explore food")
+        exists("Margherita pizza")
+        tag.assertIsDisplayed()
+        device.onAllNodesWithTag("food:2", useUnmergedTree = true).assertCountEquals(1)
+        val scroll = device.onNode(hasScrollToIndexAction())
+        scroll.performScrollToIndex(14)
+        awaitUi("filtered food append after returning") {
+            catalogRequests("foods").any { it == ("Margherita" to 15) }
+        }
+        scroll.performScrollToIndex(15)
+        device.onNodeWithTag("food:92", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    private fun checkCatalogPages(type: String, tag: String, count: Int) {
+        val list = device.onNode(hasScrollToIndexAction())
+        for (index in 0 until count) {
+            if (index == 15 || index == 30) {
+                awaitUi("$type page offset $index") { catalogRequests(type).any { it == ("" to index) } }
+                awaitUi("$type page at $index rendered") {
+                    list.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].maxValue() >= index + 1
+                }
+            }
+            list.performScrollToIndex(index)
+            device.onNodeWithTag("$tag:${index + 1}", useUnmergedTree = true).assertIsDisplayed()
+        }
+        val offsets = catalogRequests(type).filter { it.first.isEmpty() }.map { it.second }
+        assertEquals(listOf(0, 15, 30), offsets.take(3))
+    }
+
+    private fun catalogRequests(type: String): List<Pair<String, Int>> = runBlocking {
+        val pages = api.call(testOrigin, "fixture/pages").getJSONArray(type)
+        List(pages.length()) { index ->
+            val page = pages.getJSONObject(index)
+            page.getString("query") to page.getInt("offset")
+        }
+    }
+
+    private fun configureOrigin() {
         tap("Backend URL")
-        setField("Backend URL", "http://127.0.0.1:8081")
+        setField("Backend URL", testOrigin)
         tap("Check and save URL")
         awaitUi("backend URL dialog to close") { device.onAllNodesWithText("Check and save URL").fetchSemanticsNodes().isEmpty() }
         exists("Sign in to CityGo")
         waitFor("Backend URL", clickable = true)
+    }
+
+    @Test fun signInSearchCartWalletPreferencesAndAccountSwitching() {
+        configureOrigin()
         signIn("09120000006", invalidFirst = true)
         exists("Hello, Kian Rahimi")
         tap("Explore food")
-        exists("Cedar Kitchen")
-        device.onNode(hasScrollToIndexAction()).performScrollToIndex(14)
-        awaitUi("restaurant page after the initial 15 results") {
-            val offsets = runBlocking { api.call(testOrigin, "fixture/restaurant-pages").getJSONArray("offsets") }
-            (0 until offsets.length()).any { offsets.getInt(it) >= 15 }
-        }
+        exists("Saffron House · Tajrish")
         tap("Foods")
         setField("Search", "pizza")
         SystemClock.sleep(450) // Start the fixture’s delayed request before replacing the query.
@@ -70,7 +140,7 @@ class PhaseOneDeviceTest : KoinComponent {
         try {
             tap("Explore food")
             setField("Search", "")
-            exists("CityGo cannot reach the server. Check your connection and backend address.")
+            exists("The connection was interrupted. Try again.")
             exists("kebab")
             device.activityRule.scenario.recreate()
             exists("kebab")
@@ -78,14 +148,14 @@ class PhaseOneDeviceTest : KoinComponent {
             setCatalogOffline(false)
         }
         setField("Search", "offline-fixture-en")
-        exists("CityGo cannot reach the server. Check your connection and backend address.")
+        exists("The connection was interrupted. Try again.")
         tap("Retry")
         exists("No matching results.")
         setField("Search", "qa-timeout")
         awaitUi("loading a search with a stalled response") {
             device.onAllNodesWithContentDescription("Loading…").fetchSemanticsNodes().isNotEmpty()
         }
-        exists("CityGo cannot reach the server. Check your connection and backend address.")
+        exists("The server did not respond in time. Try again.")
         tap("Retry")
         exists("No matching results.")
         tap("Back")
@@ -103,7 +173,7 @@ class PhaseOneDeviceTest : KoinComponent {
         exists("100,000 toman")
         setField("Amount in tomans", "23456")
         tap("Top up")
-        exists("CityGo cannot reach the server. Check your connection and backend address.")
+        exists("The connection was interrupted. Try again.")
         device.activityRule.scenario.recreate()
         tap("Retry this top-up")
         exists("123,456 toman")
@@ -120,7 +190,7 @@ class PhaseOneDeviceTest : KoinComponent {
         tap("بازگشت")
         tap("گردش در غذاها")
         setField("جست‌وجو", "offline-fixture-fa")
-        exists("دسترسی به سرور سیتی‌گو ممکن نیست. اتصال و نشانی سرور را بررسی کنید.")
+        exists("اتصال قطع شد. دوباره تلاش کنید.")
         tap("تلاش دوباره")
         exists("نتیجه‌ای پیدا نشد.")
         tap("بازگشت")
@@ -144,6 +214,7 @@ class PhaseOneDeviceTest : KoinComponent {
     }
 
     @Test fun restaurantChangesReachCustomersAndDriverUsesSharedTools() {
+        configureOrigin()
         signIn("09120000003")
         exists("Hello, Cedar Kitchen")
         tap("Profile")
@@ -178,7 +249,7 @@ class PhaseOneDeviceTest : KoinComponent {
         device.onNodeWithText("Confirm pickup").assertIsNotEnabled()
         tap("Back")
         tap("Explore food")
-        exists("Cedar Kitchen")
+        exists("Cedar Kitchen · Tajrish Market")
         device.onAllNodesWithText("kebab").assertCountEquals(0)
         tap("Foods")
         setField("Search", "Tehran herb pie")

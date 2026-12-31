@@ -3,7 +3,7 @@ import { fail, flag, integer, page, paged, text } from './validation.js';
 
 export const MAX_AMOUNT = 100_000_000;
 const foodColumns = `f.id, f.restaurant_id AS restaurantId, f.name, f.description, f.price,
-  f.available, r.open, r.name AS restaurantName, r.version`;
+  f.available, r.open, r.name AS restaurantName, r.address AS restaurantAddress, r.version`;
 const restaurantColumns = 'id, name, description, address, open, version, updated_at AS updatedAt';
 
 function findRestaurant(db, id) {
