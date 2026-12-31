@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
-import { hash, phoneNumber } from './auth.js';
+import { authentication, hash, phoneNumber } from './auth.js';
 import { openDatabase } from './database.js';
 import { queueNotifications } from './notifications.js';
 import { createApi } from './server.js';
@@ -9,8 +12,8 @@ import { postTransaction } from './wallet.js';
 
 const phone = index => `+98912000000${index}`;
 
-async function fixture(t, development = true) {
-  const db = openDatabase(':memory:', true);
+async function fixture(t, development = true, databasePath = ':memory:') {
+  const db = openDatabase(databasePath, true);
   const codes = new Map();
   let clock = Date.now();
   const api = createApi(db, { development, otpSecret: 'test-only', now: () => clock,
@@ -180,4 +183,34 @@ test('simultaneous repeats of the same top-up key return the same receipt', asyn
   const { data } = await request('/wallet', { token });
   assert.equal(data.balance, 100000);
   assert.equal(data.items.length, 1);
+});
+
+test('persistent sessions and idempotency survive reopening the database', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'citygo-test-'));
+  const path = join(directory, 'wallet.sqlite');
+  const db = openDatabase(path, true);
+  let token;
+  let original;
+  try {
+    const auth = authentication(db, { otpSecret: 'test-only', generateCode: () => 135790, sendOtp: async () => {} });
+    await auth.request(phone(1));
+    const login = auth.verify(phone(1), '135790');
+    token = login.token;
+    original = postTransaction(db, login.account.id, 'topup', 100000, 'persistent-topup');
+  } finally {
+    db.close();
+  }
+  try {
+    await t.test('reopened API recognizes the original session and receipt', async subtest => {
+      const { post, request } = await fixture(subtest, true, path);
+      assert.equal((await request('/me', { token })).data.phone, phone(1));
+      const retry = await post('/wallet/topup', { amount: 100000 }, token, 'persistent-topup');
+      assert.deepEqual(retry.data, { ...original });
+      const { data } = await request('/wallet', { token });
+      assert.equal(data.balance, 100000);
+      assert.equal(data.items.length, 1);
+    });
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
