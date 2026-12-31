@@ -70,12 +70,18 @@ fun CityGoApp(model: CityGoViewModel, canNotify: () -> Boolean, wakeNotification
                 topBar = {
                     TopAppBar(title = { Text(stringResource(title(state.screen)), style = MaterialTheme.typography.titleLarge) },
                         navigationIcon = {
-                            if (state.screen != Screen.HOME) TextButton(onClick = { send(Event.Back) }) { Text(stringResource(R.string.back)) }
+                            if (state.screen != Screen.HOME) {
+                                TextButton(onClick = { send(Event.Back) }, enabled = !state.busy) {
+                                    Text(stringResource(R.string.back))
+                                }
+                            }
                         },
                         actions = {
                             if (state.screen == Screen.HOME || state.screen == Screen.EXPLORE) {
                                 val destination = if (state.screen == Screen.EXPLORE) Screen.CART else Screen.SETTINGS
-                                TextButton(onClick = { send(Event.Open(destination)) }) { Text(stringResource(title(destination))) }
+                                TextButton(onClick = { send(Event.Open(destination)) }, enabled = !state.busy) {
+                                    Text(stringResource(title(destination)))
+                                }
                             } else if (state.screen in setOf(Screen.MENU, Screen.CART, Screen.WALLET)) {
                                 TextButton(onClick = { send(Event.Refresh) }, enabled = !state.busy) { Text(stringResource(R.string.refresh)) }
                             }

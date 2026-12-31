@@ -12,12 +12,12 @@ import { postTransaction } from './wallet.js';
 
 const phone = index => `+98912000000${index}`;
 
-async function fixture(t, development = true, databasePath = ':memory:') {
+async function fixture(t, development = true, databasePath = ':memory:', authOptions = {}) {
   const db = openDatabase(databasePath, true);
   const codes = new Map();
   let clock = Date.now();
   const api = createApi(db, { development, otpSecret: 'test-only', now: () => clock,
-    sendOtp: async (destination, code) => codes.set(destination, code) });
+    sendOtp: async (destination, code) => codes.set(destination, code), ...authOptions });
   api.listen(0, '127.0.0.1');
   await once(api, 'listening');
   t.after(async () => { await new Promise(resolve => api.close(resolve)); db.close(); });
@@ -47,7 +47,7 @@ test('normalizes Persian and Arabic phone digits and rejects malformed input', (
 });
 
 test('OTP expiry, invalid code, resend cooldown, single use, profile and revocation', async t => {
-  const { post, request, codes, advance } = await fixture(t);
+  const { post, request, login, codes, advance } = await fixture(t);
   const number = phone(1);
   const start = await post('/otp/request', { phone: number });
   assert.deepEqual(start.data, { expiresIn: 180, resendIn: 30 });
@@ -64,6 +64,86 @@ test('OTP expiry, invalid code, resend cooldown, single use, profile and revocat
   assert.equal((await request('/me', { token })).data.name, 'New name');
   await post('/logout', {}, token);
   assert.equal((await request('/me', { token })).status, 401);
+  advance(31_000);
+  const renewed = await post('/otp/request', { phone: number });
+  assert.equal(renewed.status, 200);
+  const nextLogin = await post('/otp/verify', { phone: number, code: codes.get(number) });
+  assert.equal(nextLogin.status, 200);
+  assert.equal(nextLogin.data.account.name, 'New name');
+  assert.equal(nextLogin.data.account.email, 'test@example.com');
+  const other = (await request('/me', { token: await login(6) })).data;
+  assert.equal(other.name, 'Kian Rahimi');
+  assert.equal(other.email, '');
+});
+
+test('resending during the validity window makes even a repeated random draw unusable', async t => {
+  const { post, codes, advance } = await fixture(t, true, ':memory:', { generateCode: () => 345678 });
+  const number = phone(1);
+  assert.equal((await post('/otp/request', { phone: number })).status, 200);
+  const oldCode = codes.get(number);
+  advance(31_000);
+  assert.equal((await post('/otp/request', { phone: number })).status, 200);
+  assert.notEqual(codes.get(number), oldCode);
+  assert.equal((await post('/otp/verify', { phone: number, code: oldCode })).data.error, 'otp_invalid');
+  assert.equal((await post('/otp/verify', { phone: number, code: codes.get(number) })).status, 200);
+});
+
+test('anonymous and wrong-role API calls are rejected for catalog, cart and menu operations', async t => {
+  const { login, request } = await fixture(t);
+  assert.equal((await request('/wallet')).status, 401);
+  const tokens = await Promise.all([1, 2, 3, 4].map(login));
+  for (const [index, token] of tokens.entries()) {
+    for (const [method, path, allowed] of [
+      ['GET', '/search', 0], ['GET', '/cart', 0], ['PUT', '/cart/1', 0],
+      ['GET', '/restaurants/1', 0], ['GET', '/restaurant', 2],
+      ['PUT', '/restaurant', 2], ['POST', '/restaurant/foods', 2],
+      ['PUT', '/restaurant/foods/1', 2], ['DELETE', '/restaurant/foods/1', 2],
+    ]) {
+      if (index !== allowed) assert.equal((await request(path, { method, token })).status, 403, `${index}: ${method} ${path}`);
+    }
+  }
+});
+
+test('restaurant paging, invalid quantities, and existing cart repricing and closure', async t => {
+  const { login, request } = await fixture(t);
+  const [customer, owner] = await Promise.all([1, 3].map(login));
+  const first = (await request('/search?type=restaurants&limit=3', { token: customer })).data;
+  const second = (await request(`/search?type=restaurants&limit=3&offset=${first.next}`, { token: customer })).data;
+  assert.equal(first.items.length, 3);
+  assert.equal(second.items.length, 3);
+  assert.equal(new Set([...first.items, ...second.items].map(row => row.id)).size, 6);
+  const filtered = (await request('/search?type=restaurants&q=Cedar', { token: customer })).data.items;
+  assert.ok(filtered.length && filtered.every(row => row.name.includes('Cedar')));
+  const { data: menu } = await request('/restaurant', { token: owner });
+  const food = menu.items.find(row => row.available && row.open);
+  const put = (path, token, body) => request(path, { method: 'PUT', token, body });
+  const cartPath = `/cart/${food.id}`;
+  await put(cartPath, customer, { quantity: 2 });
+  for (const quantity of [-1, 100, 1.5, '2', null]) {
+    assert.equal((await put(cartPath, customer, { quantity })).status, 400, String(quantity));
+  }
+  assert.equal((await request('/cart', { token: customer })).data.total, food.price * 2);
+  const price = food.price + 5000;
+  const edited = (await put(`/restaurant/foods/${food.id}`, owner, {
+    ...food, price, available: true, version: menu.restaurant.version,
+  })).data;
+  assert.equal((await request('/cart', { token: customer })).data.total, price * 2);
+  assert.equal((await put('/restaurant', owner, { ...edited, open: false })).status, 200);
+  assert.equal((await put(cartPath, customer, { quantity: 3 })).data.error, 'food_unavailable');
+  const reduced = (await put(cartPath, customer, { quantity: 1 })).data;
+  assert.equal(reduced.total, price);
+  assert.equal(reduced.valid, false);
+});
+
+test('invalid wallet amounts do not create a ledger entry or affect the balance', async t => {
+  const { login, post, request } = await fixture(t);
+  const token = await login(1);
+  for (const amount of [0, -100, 1.5, '1000', 100_000_001, null]) {
+    assert.equal((await post('/wallet/topup', { amount }, token, 'invalid-amount')).status, 400, String(amount));
+  }
+  const wallet = (await request('/wallet', { token })).data;
+  assert.equal(wallet.balance, 0);
+  assert.deepEqual(wallet.items, []);
 });
 
 test('all roles, paged bilingual search, menu ownership and version checks, cart repricing and validation', async t => {

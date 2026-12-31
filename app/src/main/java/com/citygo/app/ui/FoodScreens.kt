@@ -3,8 +3,10 @@
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -15,6 +17,8 @@ import com.citygo.app.domain.*
 @Composable internal fun Explore(state: UiState, model: CityGoViewModel, send: (Event) -> Unit) {
     val results = model.search.collectAsLazyPagingItems()
     val history = model.history.collectAsLazyPagingItems()
+    val listState = rememberLazyListState()
+    LaunchedEffect(state.query.trim(), state.searchType) { listState.scrollToItem(0) }
     Column(Modifier.fillMaxSize().padding(horizontal = Space.normal)) {
         Field(state.query, R.string.search, { send(Event.Query(it)) }, submit = { send(Event.SubmitSearch) })
         Row(horizontalArrangement = Arrangement.spacedBy(Space.small)) {
@@ -24,7 +28,8 @@ import com.citygo.app.domain.*
                 })
             }
         }
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(Space.medium), contentPadding = PaddingValues(vertical = Space.small)) {
+        LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(Space.medium),
+            contentPadding = PaddingValues(vertical = Space.small)) {
             if (state.query.isBlank() && (!state.online || history.itemCount > 0)) {
                 item { Heading(stringResource(R.string.recent_searches)) }
                 paged(history, R.string.no_recent) { query ->

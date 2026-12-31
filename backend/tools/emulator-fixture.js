@@ -12,8 +12,22 @@ const [handleApi] = api.listeners('request');
 api.removeListener('request', handleApi);
 const droppedWalletKeys = new Set();
 const droppedSearches = new Set();
+const restaurantOffsets = new Set();
+let timedOutSearch = false;
+let catalogOffline = false;
 api.on('request', (request, response) => {
   const url = new URL(request.url, 'http://127.0.0.1');
+  if (request.method === 'GET' && url.pathname === '/fixture/restaurant-pages') {
+    response.writeHead(200, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify({ offsets: [...restaurantOffsets] }));
+    return;
+  }
+  if (request.method === 'POST' && url.pathname === '/fixture/catalog-network') {
+    catalogOffline = url.searchParams.get('offline') === 'true';
+    response.writeHead(200, { 'Content-Type': 'application/json' });
+    response.end('{}');
+    return;
+  }
   if (request.method === 'POST' && url.pathname === '/fixture/notify') {
     const sessions = db.prepare(`SELECT s.token_hash FROM sessions s JOIN accounts a ON a.id=s.account_id
       WHERE a.phone=?`).all(url.searchParams.get('phone'));
@@ -36,6 +50,18 @@ api.on('request', (request, response) => {
     };
   }
   const query = url.searchParams.get('q');
+  if (url.pathname === '/search' && catalogOffline) {
+    response.destroy();
+    return;
+  }
+  if (url.pathname === '/search' && query === 'qa-timeout' && !timedOutSearch) {
+    timedOutSearch = true;
+    // Leave the socket open to exercise the Android client's real call timeout.
+    return;
+  }
+  if (url.pathname === '/search' && url.searchParams.get('type') === 'restaurants') {
+    restaurantOffsets.add(Number(url.searchParams.get('offset')));
+  }
   if (url.pathname === '/search' && query?.startsWith('offline-fixture-') && !droppedSearches.has(query)) {
     droppedSearches.add(query);
     response.destroy();

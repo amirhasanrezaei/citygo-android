@@ -14,19 +14,28 @@ export function phoneNumber(value) {
   return phone;
 }
 
-export function authentication(db, { otpSecret, sendOtp, now = Date.now, generateCode = () => randomInt(1_000_000), ttl = 180_000, resend = 30_000 }) {
+const otpCodeCount = 1_000_000;
+
+export function authentication(db, { otpSecret, sendOtp, now = Date.now, generateCode = () => randomInt(otpCodeCount), ttl = 180_000, resend = 30_000 }) {
   const digest = (phone, code) => createHmac('sha256', otpSecret).update(`${phone}:${code}`).digest('hex');
+  const formatCode = value => String(value).padStart(6, '0');
   return {
     async request(value) {
       const phone = phoneNumber(value);
-      const code = String(generateCode()).padStart(6, '0');
-      const signature = digest(phone, code);
-      transaction(db, () => {
-        const previous = db.prepare('SELECT resend FROM otp WHERE phone=?').get(phone);
+      const { code, signature } = transaction(db, () => {
+        const previous = db.prepare('SELECT resend,digest FROM otp WHERE phone=?').get(phone);
         if (previous?.resend > now()) fail(429, 'otp_wait');
+        const draw = generateCode();
+        let code = formatCode(draw);
+        if (previous?.digest === digest(phone, code)) {
+          const replacement = randomInt(otpCodeCount - 1);
+          code = formatCode(replacement < draw ? replacement : replacement + 1);
+        }
+        const signature = digest(phone, code);
         db.prepare(`INSERT INTO otp(phone,digest,expires,resend) VALUES (?,?,?,?)
           ON CONFLICT(phone) DO UPDATE SET digest=excluded.digest,expires=excluded.expires,resend=excluded.resend,attempts=0`)
           .run(phone, signature, now() + ttl, now() + resend);
+        return { code, signature };
       });
       try {
         await sendOtp(phone, code);

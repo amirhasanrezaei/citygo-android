@@ -168,7 +168,7 @@ class CityGoViewModel(private val repository: CityGoRepository, private val save
             is Event.Quantity -> if (session?.account?.role == Role.CUSTOMER) perform {
                 updateCart(session, event.id, event.quantity)
             }
-            is Event.Amount -> update { copy(amount = normalizedDigits(event.value).filter { it in '0'..'9' }.take(9), error = null) }
+            is Event.Amount -> update { copy(amount = event.value, error = null) }
             Event.TopUp, Event.RetryTopUp -> if (session != null) perform {
                 repository.topUp(session, if (event == Event.TopUp) moneyInput(current.amount) else null)
                 update { copy(amount = "", revision = revision + 1) }

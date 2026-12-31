@@ -2,10 +2,12 @@ package com.citygo.app
 
 import android.os.SystemClock
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.citygo.app.data.Api
 import com.citygo.app.domain.CityGoRepository
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -19,6 +21,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class PhaseOneDeviceTest : KoinComponent {
     private val repository: CityGoRepository by inject()
+    private val api: Api by inject()
     @get:Rule val device = createAndroidComposeRule<MainActivity>()
 
     @Test fun signInSearchCartWalletPreferencesAndAccountSwitching() {
@@ -31,31 +34,69 @@ class PhaseOneDeviceTest : KoinComponent {
         signIn("09120000006", invalidFirst = true)
         exists("Hello, Kian Rahimi")
         tap("Explore food")
+        exists("Cedar Kitchen")
+        device.onNode(hasScrollToIndexAction()).performScrollToIndex(14)
+        awaitUi("restaurant page after the initial 15 results") {
+            val offsets = runBlocking { api.call(testOrigin, "fixture/restaurant-pages").getJSONArray("offsets") }
+            (0 until offsets.length()).any { offsets.getInt(it) >= 15 }
+        }
         tap("Foods")
         setField("Search", "pizza")
         SystemClock.sleep(450) // Start the fixture’s delayed request before replacing the query.
         setField("Search", "kebab")
         exists("Saffron chicken kebab")
+        device.onNode(hasScrollToIndexAction()).assert(SemanticsMatcher("starts at the top after changing the query") {
+            it.config[SemanticsProperties.VerticalScrollAxisRange].value() == 0f
+        })
         val staleResponseDeadline = SystemClock.elapsedRealtime() + 1400
         device.waitUntil(3000) { SystemClock.elapsedRealtime() >= staleResponseDeadline }
         device.onAllNodesWithText("Margherita pizza").assertCountEquals(0)
-        tap("Add to cart")
+        val saffronAdd = hasText("Add to cart") and hasClickAction() and isEnabled() and
+            hasAnyAncestor(hasAnyChild(hasText("Saffron chicken kebab")))
+        awaitUi("Saffron chicken add-to-cart action") {
+            device.onAllNodes(saffronAdd).fetchSemanticsNodes().isNotEmpty()
+        }
+        device.onAllNodes(saffronAdd).onFirst().performSemanticsAction(SemanticsActions.OnClick)
         tap("Cart")
         exists("248,000 toman")
         tap("Increase quantity")
         exists("496,000 toman")
+        tap("Decrease quantity")
+        exists("248,000 toman")
         tap("Remove")
         exists("Your cart is empty.")
         tap("Back")
-        tap("Explore food")
-        setField("Search", "")
-        exists("kebab")
+        setCatalogOffline(true)
+        try {
+            tap("Explore food")
+            setField("Search", "")
+            exists("CityGo cannot reach the server. Check your connection and backend address.")
+            exists("kebab")
+            device.activityRule.scenario.recreate()
+            exists("kebab")
+        } finally {
+            setCatalogOffline(false)
+        }
         setField("Search", "offline-fixture-en")
+        exists("CityGo cannot reach the server. Check your connection and backend address.")
+        tap("Retry")
+        exists("No matching results.")
+        setField("Search", "qa-timeout")
+        awaitUi("loading a search with a stalled response") {
+            device.onAllNodesWithContentDescription("Loading…").fetchSemanticsNodes().isNotEmpty()
+        }
         exists("CityGo cannot reach the server. Check your connection and backend address.")
         tap("Retry")
         exists("No matching results.")
         tap("Back")
         tap("Wallet")
+        for (invalid in listOf("-1.50", "1.5", "1000000000", "0")) {
+            setField("Amount in tomans", invalid)
+            tap("Top up")
+            exists("Enter a whole amount from 1 to 100 million tomans.")
+            exists("0 toman")
+            exists("No transactions yet.")
+        }
         setField("Amount in tomans", "100000")
         tap("Top up")
         exists("Completed")
@@ -68,6 +109,8 @@ class PhaseOneDeviceTest : KoinComponent {
         exists("123,456 toman")
         tap("Back")
         tap("Settings")
+        tap("System")
+        device.onNode(hasText("System") and isSelected()).assertExists()
         tap("Dark")
         tap("Persian")
         exists("تنظیمات")
@@ -107,6 +150,9 @@ class PhaseOneDeviceTest : KoinComponent {
         tap("Edit profile")
         setField("Email (optional)", "operator@example.com")
         tap("Save")
+        awaitUi("profile editor to close") {
+            device.onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty()
+        }
         exists("operator@example.com")
         tap("Back")
 
@@ -132,6 +178,8 @@ class PhaseOneDeviceTest : KoinComponent {
         device.onNodeWithText("Confirm pickup").assertIsNotEnabled()
         tap("Back")
         tap("Explore food")
+        exists("Cedar Kitchen")
+        device.onAllNodesWithText("kebab").assertCountEquals(0)
         tap("Foods")
         setField("Search", "Tehran herb pie")
         exists("Tehran herb pie")
@@ -157,8 +205,15 @@ class PhaseOneDeviceTest : KoinComponent {
 
     @After fun clearTestSession() = runBlocking {
         val session = repository.preferences.first().session
-        if (session?.origin == "http://127.0.0.1:8081") repository.logout(session)
+        if (session?.origin == testOrigin) repository.logout(session)
     }
+
+    private fun setCatalogOffline(offline: Boolean) = runBlocking {
+        api.call(testOrigin, "fixture/catalog-network", method = "POST", params = mapOf("offline" to offline.toString()))
+        Unit
+    }
+
+    private companion object { const val testOrigin = "http://127.0.0.1:8081" }
 
     private fun signIn(phone: String, invalidFirst: Boolean = false) {
         setField("Mobile number", phone)
