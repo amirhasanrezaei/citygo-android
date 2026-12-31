@@ -2,6 +2,7 @@ package com.citygo.app
 
 import android.os.SystemClock
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -22,21 +23,18 @@ class PhaseOneDeviceTest : KoinComponent {
 
     @Test fun signInSearchCartWalletPreferencesAndAccountSwitching() {
         tap("Backend URL")
-        field("Backend URL").performTextClearance()
-        field("Backend URL").performTextInput("http://127.0.0.1:8081")
+        setField("Backend URL", "http://127.0.0.1:8081")
         tap("Check and save URL")
-        device.waitUntil(30_000) { device.onAllNodesWithText("Check and save URL").fetchSemanticsNodes().isEmpty() }
+        awaitUi("backend URL dialog to close") { device.onAllNodesWithText("Check and save URL").fetchSemanticsNodes().isEmpty() }
         exists("Sign in to CityGo")
         waitFor("Backend URL", clickable = true)
         signIn("09120000006", invalidFirst = true)
         exists("Hello, Kian Rahimi")
         tap("Explore food")
         tap("Foods")
-        field("Search").performTextInput("pizza")
+        setField("Search", "pizza")
         SystemClock.sleep(450) // Start the fixture’s delayed request before replacing the query.
-        field("Search").performTextClearance()
-        field("Search").performTextInput("kebab")
-        field("Search").performImeAction()
+        setField("Search", "kebab")
         exists("Saffron chicken kebab")
         val staleResponseDeadline = SystemClock.elapsedRealtime() + 1400
         device.waitUntil(3000) { SystemClock.elapsedRealtime() >= staleResponseDeadline }
@@ -50,20 +48,19 @@ class PhaseOneDeviceTest : KoinComponent {
         exists("Your cart is empty.")
         tap("Back")
         tap("Explore food")
-        field("Search").performTextClearance()
+        setField("Search", "")
         exists("kebab")
-        field("Search").performTextInput("offline-fixture-en")
-        field("Search").performImeAction()
+        setField("Search", "offline-fixture-en")
         exists("CityGo cannot reach the server. Check your connection and backend address.")
         tap("Retry")
         exists("No matching results.")
         tap("Back")
         tap("Wallet")
-        field("Amount in tomans").performTextInput("100000")
+        setField("Amount in tomans", "100000")
         tap("Top up")
         exists("Completed")
         exists("100,000 toman")
-        field("Amount in tomans").performTextInput("23456")
+        setField("Amount in tomans", "23456")
         tap("Top up")
         exists("CityGo cannot reach the server. Check your connection and backend address.")
         device.activityRule.scenario.recreate()
@@ -79,9 +76,7 @@ class PhaseOneDeviceTest : KoinComponent {
         device.onNode(hasText("تاریک") and isSelected()).assertExists()
         tap("بازگشت")
         tap("گردش در غذاها")
-        field("جست‌وجو").performTextClearance()
-        field("جست‌وجو").performTextInput("offline-fixture-fa")
-        field("جست‌وجو").performImeAction()
+        setField("جست‌وجو", "offline-fixture-fa")
         exists("دسترسی به سرور سیتی‌گو ممکن نیست. اتصال و نشانی سرور را بررسی کنید.")
         tap("تلاش دوباره")
         exists("نتیجه‌ای پیدا نشد.")
@@ -105,26 +100,85 @@ class PhaseOneDeviceTest : KoinComponent {
         exists("Sign in to CityGo")
     }
 
+    @Test fun restaurantChangesReachCustomersAndDriverUsesSharedTools() {
+        signIn("09120000003")
+        exists("Hello, Cedar Kitchen")
+        tap("Profile")
+        tap("Edit profile")
+        setField("Email (optional)", "operator@example.com")
+        tap("Save")
+        exists("operator@example.com")
+        tap("Back")
+
+        tap("Manage restaurant")
+        exists("Menu version 1")
+        tap("Restaurant details")
+        setField("Address", "Tajrish Market")
+        tap("Save")
+        exists("Tajrish Market")
+        exists("Menu version 2")
+        tap("New dish")
+        setField("Name", "Tehran herb pie")
+        setField("Description", "Fresh herbs and pastry")
+        setField("Price in tomans", "175000")
+        tap("Save")
+        exists("Menu version 3")
+        tap("Back")
+        signOut()
+
+        signIn("09120000001")
+        exists("Hello, Nika Ahmadi")
+        tap("Ride preview")
+        device.onNodeWithText("Confirm pickup").assertIsNotEnabled()
+        tap("Back")
+        tap("Explore food")
+        tap("Foods")
+        setField("Search", "Tehran herb pie")
+        exists("Tehran herb pie")
+        exists("175,000 toman")
+        tap("Back")
+        signOut()
+
+        signIn("09120000002")
+        exists("Hello, Arman Kazemi")
+        device.onAllNodesWithText("Manage restaurant").assertCountEquals(0)
+        device.onAllNodesWithText("Explore food").assertCountEquals(0)
+        tap("Wallet")
+        exists("0 toman")
+        tap("Back")
+        signOut()
+    }
+
+    private fun signOut() {
+        tap("Settings")
+        tap("Sign out")
+        exists("Sign in to CityGo")
+    }
+
     @After fun clearTestSession() = runBlocking {
         val session = repository.preferences.first().session
         if (session?.origin == "http://127.0.0.1:8081") repository.logout(session)
     }
 
     private fun signIn(phone: String, invalidFirst: Boolean = false) {
-        field("Mobile number").performTextInput(phone)
+        setField("Mobile number", phone)
         tap("Send code")
         waitFor("Verification code")
         if (invalidFirst) {
-            field("Verification code").performTextInput("000000")
+            setField("Verification code", "000000")
             tap("Verify and sign in")
             exists("That code is incorrect.")
-            field("Verification code").performTextClearance()
         }
-        field("Verification code").performTextInput("135790")
+        setField("Verification code", "135790")
         tap("Verify and sign in")
     }
 
-    private fun field(label: String) = device.onNode(hasText(label) and hasSetTextAction())
+    private fun setField(label: String, value: String) {
+        val field = device.onNode(hasText(label) and hasSetTextAction())
+        field.performSemanticsAction(SemanticsActions.SetText) { setText ->
+            check(setText(AnnotatedString(value))) { "Could not edit $label" }
+        }
+    }
 
     private fun tap(label: String) {
         val matcher = hasText(label) and hasClickAction() and isEnabled()
@@ -138,12 +192,16 @@ class PhaseOneDeviceTest : KoinComponent {
 
     private fun waitFor(label: String, clickable: Boolean = false) {
         val matcher = if (clickable) hasText(label) and hasClickAction() and isEnabled() else hasText(label)
+        awaitUi("'$label'") { device.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    private fun awaitUi(description: String, condition: () -> Boolean) {
         try {
-            device.waitUntil(30_000) { device.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
+            device.waitUntil(30_000, condition)
         } catch (error: ComposeTimeoutException) {
             val roots = device.onAllNodes(isRoot())
             val screen = roots.fetchSemanticsNodes().indices.joinToString("\n") { roots[it].printToString() }
-            throw AssertionError("Did not find '$label' on screen:\n$screen", error)
+            throw AssertionError("Timed out waiting for $description:\n$screen", error)
         }
     }
 }

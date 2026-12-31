@@ -5,6 +5,7 @@ import android.view.Window
 import androidx.core.view.WindowCompat
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
@@ -39,6 +40,8 @@ import java.util.Locale
 fun CityGoApp(model: CityGoViewModel, canNotify: () -> Boolean, wakeNotifications: () -> Unit, window: Window) {
     val state by model.state.collectAsStateWithLifecycle()
     val activityContext = LocalContext.current
+    // The localized context is not an Activity and cannot supply permission results.
+    val activityResults = requireNotNull(LocalActivityResultRegistryOwner.current)
     val baseConfig = LocalConfiguration.current
     val language = state.preferences?.language ?: "en"
     val locale = remember(language) { Locale.forLanguageTag(language) }
@@ -58,6 +61,7 @@ fun CityGoApp(model: CityGoViewModel, canNotify: () -> Boolean, wakeNotification
     LaunchedEffect(model, localized) { model.effects.collect { snackbar.showSnackbar(localized.getString(message(it))) } }
 
     CompositionLocalProvider(LocalContext provides localized, LocalConfiguration provides configuration,
+        LocalActivityResultRegistryOwner provides activityResults,
         LocalLayoutDirection provides if (language == "fa") LayoutDirection.Rtl else LayoutDirection.Ltr) {
         CityTheme(theme) {
             val account = state.account

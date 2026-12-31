@@ -1,4 +1,4 @@
-﻿package com.citygo.app.ui
+package com.citygo.app.ui
 
 import android.Manifest
 import android.os.Build
@@ -115,9 +115,9 @@ import com.citygo.app.domain.*
         Section {
             Heading(stringResource(R.string.language))
             Row(horizontalArrangement = Arrangement.spacedBy(Space.small)) {
-                FilterChip(selected = state.preferences?.language == "en", onClick = { send(Event.Language("en")) },
+                FilterChip(selected = state.preferences?.language == "en", enabled = !state.busy, onClick = { send(Event.Language("en")) },
                     label = { Text(stringResource(R.string.english)) })
-                FilterChip(selected = state.preferences?.language == "fa", onClick = { send(Event.Language("fa")) },
+                FilterChip(selected = state.preferences?.language == "fa", enabled = !state.busy, onClick = { send(Event.Language("fa")) },
                     label = { Text(stringResource(R.string.persian)) })
             }
         }
@@ -130,7 +130,7 @@ import com.citygo.app.domain.*
                         ThemeMode.LIGHT -> R.string.light
                         ThemeMode.DARK -> R.string.dark
                     }
-                    FilterChip(selected = state.preferences?.theme == theme, onClick = { send(Event.Theme(theme)) },
+                    FilterChip(selected = state.preferences?.theme == theme, enabled = !state.busy, onClick = { send(Event.Theme(theme)) },
                         label = { Text(stringResource(label)) })
                 }
             }

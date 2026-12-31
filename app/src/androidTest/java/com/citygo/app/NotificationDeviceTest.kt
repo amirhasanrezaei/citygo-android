@@ -45,7 +45,7 @@ class NotificationDeviceTest : KoinComponent {
         } finally {
             repository.logout(first)
         }
-        assertEquals(emptySet<String>(), visible())
+        awaitVisible("after logout", emptySet())
 
         // Leave another device signed in as the old account, so the server really queues for both.
         val number = JSONObject().put("phone", firstPhone)
