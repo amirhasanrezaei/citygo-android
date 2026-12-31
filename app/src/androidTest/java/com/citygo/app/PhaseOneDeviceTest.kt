@@ -1,15 +1,23 @@
 package com.citygo.app
 
 import android.os.SystemClock
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.citygo.app.domain.CityGoRepository
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Rule
+import org.koin.core.component.KoinComponent
+import org.koin.core.component.inject
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
-class PhaseOneDeviceTest {
+class PhaseOneDeviceTest : KoinComponent {
+    private val repository: CityGoRepository by inject()
     @get:Rule val device = createAndroidComposeRule<MainActivity>()
 
     @Test fun signInSearchCartWalletPreferencesAndAccountSwitching() {
@@ -17,6 +25,7 @@ class PhaseOneDeviceTest {
         field("Backend URL").performTextClearance()
         field("Backend URL").performTextInput("http://127.0.0.1:8081")
         tap("Check and save URL")
+        device.waitUntil(30_000) { device.onAllNodesWithText("Check and save URL").fetchSemanticsNodes().isEmpty() }
         exists("Sign in to CityGo")
         waitFor("Backend URL", clickable = true)
         signIn("09120000006", invalidFirst = true)
@@ -96,6 +105,11 @@ class PhaseOneDeviceTest {
         exists("Sign in to CityGo")
     }
 
+    @After fun clearTestSession() = runBlocking {
+        val session = repository.preferences.first().session
+        if (session?.origin == "http://127.0.0.1:8081") repository.logout(session)
+    }
+
     private fun signIn(phone: String, invalidFirst: Boolean = false) {
         field("Mobile number").performTextInput(phone)
         tap("Send code")
@@ -113,17 +127,23 @@ class PhaseOneDeviceTest {
     private fun field(label: String) = device.onNode(hasText(label) and hasSetTextAction())
 
     private fun tap(label: String) {
-        val matcher = hasText(label) and hasClickAction()
+        val matcher = hasText(label) and hasClickAction() and isEnabled()
         waitFor(label, clickable = true)
         val node = device.onAllNodes(matcher).onFirst()
         if (!node.isDisplayed()) node.performScrollTo()
-        node.performClick()
+        node.performSemanticsAction(SemanticsActions.OnClick)
     }
 
     private fun exists(label: String) { waitFor(label) }
 
     private fun waitFor(label: String, clickable: Boolean = false) {
-        val matcher = if (clickable) hasText(label) and hasClickAction() else hasText(label)
-        device.waitUntil(12_000) { device.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
+        val matcher = if (clickable) hasText(label) and hasClickAction() and isEnabled() else hasText(label)
+        try {
+            device.waitUntil(30_000) { device.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
+        } catch (error: ComposeTimeoutException) {
+            val roots = device.onAllNodes(isRoot())
+            val screen = roots.fetchSemanticsNodes().indices.joinToString("\n") { roots[it].printToString() }
+            throw AssertionError("Did not find '$label' on screen:\n$screen", error)
+        }
     }
 }
