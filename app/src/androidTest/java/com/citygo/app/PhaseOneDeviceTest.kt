@@ -91,13 +91,13 @@ class PhaseOneDeviceTest : KoinComponent {
         api.call(testOrigin, "fixture/authentication-state", params = mapOf("phone" to phone))
     }
 
-    @Test fun catalogShowsEachBranchOnceAcrossPagesRefreshAndNavigation() {
+    @Test fun catalogShowsEachRestaurantOnceAcrossPagesRefreshAndNavigation() {
         configureOrigin()
         signIn("09120000006")
         tap("Explore food")
-        exists("Cedar Kitchen · Tajrish")
+        restaurantCard(1, "Cedar Kitchen", "Tajrish, Fana Khosrow St.")
         checkCatalogPages("restaurants", "restaurant", 32)
-        exists("Pomegranate Bistro · Saadatabad")
+        restaurantCard(32, "Bread & Salt Kitchen", "Saadatabad, Darya Blvd.")
         tap("Foods")
         exists("Saffron chicken kebab")
         checkCatalogPages("foods", "food", 45)
@@ -106,32 +106,46 @@ class PhaseOneDeviceTest : KoinComponent {
             catalogRequests("foods").any { it.first == "qa-stale-error" }
         }
         tap("Refresh")
-        setField("Search", "Margherita")
+        setField("Search", "Pizza")
         exists("Margherita pizza")
-        val tag = device.onNodeWithTag("food:2", useUnmergedTree = true)
+        val tag = device.onNodeWithTag("food:19", useUnmergedTree = true)
         tag.assertIsDisplayed()
-        exists("Cedar Kitchen · Tajrish")
+        exists("Woodfire Pizza")
+        exists("Qeytarieh, Roshangari St.")
         val deadline = SystemClock.elapsedRealtime() + 1500
         device.waitUntil(3000) { SystemClock.elapsedRealtime() >= deadline }
         device.onAllNodesWithText("Something went wrong. Try again.").assertCountEquals(0)
         device.onAllNodesWithText("The connection was interrupted. Try again.").assertCountEquals(0)
-        val beforeRefresh = catalogRequests("foods").count { it == ("Margherita" to 0) }
+        val beforeRefresh = catalogRequests("foods").count { it == ("Pizza" to 0) }
         tap("Refresh")
         awaitUi("refreshed food page") {
-            catalogRequests("foods").count { it == ("Margherita" to 0) } > beforeRefresh && tag.isDisplayed()
+            catalogRequests("foods").count { it == ("Pizza" to 0) } > beforeRefresh && tag.isDisplayed()
         }
         tap("Back")
         tap("Explore food")
         exists("Margherita pizza")
         tag.assertIsDisplayed()
-        device.onAllNodesWithTag("food:2", useUnmergedTree = true).assertCountEquals(1)
+        device.onAllNodesWithTag("food:19", useUnmergedTree = true).assertCountEquals(1)
         val scroll = device.onNode(hasScrollToIndexAction())
         scroll.performScrollToIndex(14)
         awaitUi("filtered food append after returning") {
-            catalogRequests("foods").any { it == ("Margherita" to 15) }
+            catalogRequests("foods").any { it == ("Pizza" to 15) }
         }
         scroll.performScrollToIndex(15)
-        device.onNodeWithTag("food:92", useUnmergedTree = true).assertIsDisplayed()
+        device.onNodeWithTag("food:139", useUnmergedTree = true).assertIsDisplayed()
+
+        setField("Search", "مارگاریتا")
+        awaitUi("Persian search results") {
+            catalogRequests("foods").any { it == ("مارگاریتا" to 0) } && tag.isDisplayed()
+        }
+        exists("Margherita pizza")
+    }
+
+    private fun restaurantCard(id: Int, name: String, address: String) {
+        val insideCard = hasAnyAncestor(hasTestTag("restaurant:$id"))
+        exists(name)
+        device.onNode(hasText(name) and insideCard, useUnmergedTree = true).assertIsDisplayed()
+        device.onNode(hasText(address) and insideCard, useUnmergedTree = true).assertIsDisplayed()
     }
 
     private fun checkCatalogPages(type: String, tag: String, count: Int) {
@@ -172,7 +186,7 @@ class PhaseOneDeviceTest : KoinComponent {
         signIn("09120000006", invalidFirst = true)
         exists("Hello, Kian Rahimi")
         tap("Explore food")
-        exists("Saffron House · Tajrish")
+        restaurantCard(2, "Saffron House", "Tajrish, Shahrdari St.")
         tap("Foods")
         setField("Search", "pizza")
         SystemClock.sleep(450) // Start the fixture’s delayed request before replacing the query.
@@ -312,7 +326,7 @@ class PhaseOneDeviceTest : KoinComponent {
         device.onNodeWithText("Confirm pickup").assertIsNotEnabled()
         tap("Back")
         tap("Explore food")
-        exists("Cedar Kitchen · Tajrish Market")
+        restaurantCard(1, "Cedar Kitchen", "Tajrish Market")
         device.onAllNodesWithText("kebab").assertCountEquals(0)
         tap("Foods")
         setField("Search", "Tehran herb pie")

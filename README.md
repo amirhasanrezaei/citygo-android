@@ -42,7 +42,15 @@ The default is `http://127.0.0.1:8080`; `GET /health` should return `{"ok":true}
 | Second restaurant | `09120000005` | Saffron House |
 | Second customer | `09120000006` | Kian Rahimi |
 
-The development database has 32 restaurant listings and 192 dishes, including unavailable dishes and closed listings. The two restaurant accounts each manage one branch. For account isolation, open a second PowerShell terminal in `backend` with `CITYGO_MODE=development` and run `node admin.js notify 09120000001` or `node admin.js notify 09120000004`. The command prints the number of signed-in sessions queued.
+New development databases have 32 distinct bilingual restaurants and 192 menu items, including unavailable dishes and closed listings. Each restaurant operator manages one restaurant. For account isolation, open a second PowerShell terminal in `backend` with `CITYGO_MODE=development` and run `node admin.js notify 09120000001` or `node admin.js notify 09120000004`. The command prints the number of signed-in sessions queued.
+
+To upgrade an existing database created with the original development seed, run from the project root:
+
+```text
+node backend/migrate-catalog.js backend/citygo-dev.sqlite PATH_TO_NEW_PRIVATE_BACKUP.sqlite
+```
+
+Use the actual development database path if configured differently. The command makes a consistent SQLite backup before changing any rows and will not overwrite a backup. It upgrades only complete, unedited seed menus with no items in a cart. It preserves their IDs, owners, and availability, and skips edited or ambiguous records. The upgrade is recorded in the database; rerunning it does not change rows again. Starting the backend alone does not upgrade an existing catalog.
 
 ## Build and test
 

@@ -110,7 +110,6 @@
     <string name="error_timeout">The server did not respond in time. Try again.</string>
     <string name="error_interrupted">The connection was interrupted. Try again.</string>
     <string name="error_unauthorized">Your session is no longer valid. Sign in again.</string>
-    <string name="catalog_branch">%1$s · %2$s</string>
     <string name="no_network">You are offline.</string>
     <string name="error_generic">Something went wrong. Try again.</string>
     <string name="error_phone">Enter a valid Iranian mobile number.</string>

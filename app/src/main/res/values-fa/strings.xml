@@ -110,7 +110,6 @@
     <string name="error_timeout">سرور به‌موقع پاسخ نداد. دوباره تلاش کنید.</string>
     <string name="error_interrupted">اتصال قطع شد. دوباره تلاش کنید.</string>
     <string name="error_unauthorized">نشست شما دیگر معتبر نیست. دوباره وارد شوید.</string>
-    <string name="catalog_branch">%1$s · %2$s</string>
     <string name="no_network">به شبکه متصل نیستید.</string>
     <string name="error_generic">مشکلی رخ داد. دوباره تلاش کنید.</string>
     <string name="error_phone">شمارهٔ همراه معتبر ایرانی وارد کنید.</string>

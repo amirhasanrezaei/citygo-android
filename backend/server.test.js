@@ -173,13 +173,13 @@ test('restaurant paging, invalid quantities, and existing cart repricing and clo
   assert.equal(reduced.valid, false);
 });
 
-test('catalog pages preserve every ordered ID and distinguish seed branches', async t => {
+test('catalog pages preserve every ordered ID and the distinct seeded restaurant names', async t => {
   const { db, login, request } = await fixture(t);
   const token = await login(1);
   for (const [type, query, limit, sql] of [
     ['restaurants', '', 15, 'SELECT id FROM restaurants ORDER BY id'],
     ['foods', '', 15, 'SELECT id FROM foods WHERE deleted=0 ORDER BY id'],
-    ['restaurants', 'Cedar', 1, "SELECT id FROM restaurants WHERE name LIKE '%Cedar%' ORDER BY id"],
+    ['restaurants', 'Vanak', 2, "SELECT id FROM restaurants WHERE address LIKE '%Vanak%' ORDER BY id"],
     ['foods', 'pizza', 10, "SELECT id FROM foods WHERE name LIKE '%pizza%' AND deleted=0 ORDER BY id"],
   ]) {
     const expected = db.prepare(sql).all().map(row => row.id);
@@ -195,11 +195,16 @@ test('catalog pages preserve every ordered ID and distinguish seed branches', as
     }
     assert.ok(expected.length > 2 * limit);
     assert.equal(new Set(rows.map(row => row.id)).size, expected.length);
-    if (query === 'Cedar') assert.equal(new Set(rows.map(row => row.address)).size, 4);
+    if (type === 'restaurants' && !query) {
+      for (const language of [0, 1]) {
+        assert.equal(new Set(rows.map(row => row.name.split(' | ')[language])).size, 32);
+      }
+    }
+    if (query === 'Vanak') assert.ok(rows.every(row => row.address.includes('Vanak') && !row.name.includes('Vanak')));
     if (query === 'pizza') {
       const restaurants = new Map(db.prepare('SELECT id,address FROM restaurants').all().map(row => [row.id, row.address]));
       assert.ok(rows.every(row => row.restaurantAddress === restaurants.get(row.restaurantId)));
-      assert.equal(new Set(rows.map(row => `${row.restaurantName} · ${row.restaurantAddress}`)).size, 32);
+      assert.equal(new Set(rows.map(row => row.restaurantName)).size, 5);
     }
   }
 });
@@ -213,7 +218,7 @@ test('reopening the development database does not reseed the catalog', t => {
     try {
       assert.equal(db.prepare('SELECT count(*) AS total FROM restaurants').get().total, 32);
       assert.equal(db.prepare('SELECT count(*) AS total FROM foods').get().total, 192);
-      assert.equal(db.prepare('SELECT count(*) AS total FROM development_seed').get().total, 1);
+      assert.deepEqual(db.prepare('SELECT id FROM development_seed ORDER BY id').all().map(row => row.id), [1, 2]);
     } finally {
       db.close();
     }
@@ -239,6 +244,17 @@ test('all roles, paged bilingual search, menu ownership and version checks, cart
     assert.equal((await request('/wallet', { token })).status, 200);
   }
   for (const token of [driver, owner, courier]) assert.equal((await request('/search', { token })).status, 403);
+  for (const [type, english, persian, expectedIds] of [
+    ['restaurants', 'Woodfire Pizza', 'پیتزا چوبی', [4]],
+    ['restaurants', 'Qeytarieh', 'قیطریه', [4]],
+    ['foods', 'Margherita', 'مارگاریتا', [19, 62, 98, 143]],
+  ]) {
+    for (const query of [english, persian]) {
+      const { status, data } = await request(`/search?type=${type}&q=${encodeURIComponent(query)}`, { token: customer });
+      assert.equal(status, 200);
+      assert.deepEqual(data.items.map(row => row.id), expectedIds);
+    }
+  }
   const found = await request(`/search?type=foods&limit=5&q=${encodeURIComponent('كباب')}`, { token: customer });
   assert.equal(found.data.items.length, 5);
   const second = await request(`/search?type=foods&limit=5&offset=${found.data.next}&q=${encodeURIComponent('کباب')}`, { token: customer });
