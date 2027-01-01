@@ -6,12 +6,17 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.unit.LayoutDirection
 import com.citygo.app.R
 import com.citygo.app.domain.*
 
@@ -158,18 +163,36 @@ import com.citygo.app.domain.*
 }
 
 @Composable internal fun OriginDialog(state: UiState, send: (Event) -> Unit) {
-    AlertDialog(onDismissRequest = { send(Event.Back) }, title = { Text(stringResource(R.string.backend_url)) },
+    // The separate dialog window supplies its own Android resource context.
+    val title = stringResource(R.string.backend_url)
+    val hint = stringResource(R.string.backend_hint)
+    val save = stringResource(R.string.backend_save)
+    val cancel = stringResource(R.string.cancel)
+    val error = state.error?.let { stringResource(message(it)) }
+    AlertDialog(onDismissRequest = { send(Event.Back) }, title = { Text(title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(Space.medium)) {
-                Detail(stringResource(R.string.backend_hint))
-                Field(state.originDraft, R.string.backend_url, { send(Event.Origin(it)) }, KeyboardType.Uri, enabled = !state.busy)
-                state.error?.let { InlineNotice(stringResource(message(it))) }
+                Detail(hint)
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    OutlinedTextField(
+                        value = state.originDraft,
+                        onValueChange = { send(Event.Origin(it)) },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text(title) },
+                        shape = MaterialTheme.shapes.medium,
+                        textStyle = LocalTextStyle.current.copy(textAlign = TextAlign.Left, textDirection = TextDirection.Ltr),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                        singleLine = true,
+                        enabled = !state.busy,
+                    )
+                }
+                error?.let { InlineNotice(it) }
                 if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             }
         }, confirmButton = { TextButton(onClick = { send(Event.SaveOrigin) }, enabled = !state.busy) {
-            Text(stringResource(R.string.backend_save))
+            Text(save)
         } }, dismissButton = { TextButton(onClick = { send(Event.Back) }, enabled = !state.busy) {
-            Text(stringResource(R.string.cancel))
+            Text(cancel)
         } })
 }
 
