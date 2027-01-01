@@ -15,3 +15,12 @@ mobileProjectPhase1.pdf
 
 *.sqlite*
 .kotlin/
+
+# Keep local QA notes and diagnostic evidence out of Git.
+QA_REPORT*.md
+/qa-private/
+*.log
+*.log.*
+*.trace
+*.pcap
+*.pcapng

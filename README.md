@@ -46,6 +46,8 @@ The development database has 32 restaurant listings and 192 dishes, including un
 
 ## Build and test
 
+See [TESTING.md](TESTING.md) for the milestone test summary and QA documentation policy.
+
 From the repository root, set `JAVA_HOME` to JDK 17 and `ANDROID_HOME` to the existing SDK.
 
 ```powershell
