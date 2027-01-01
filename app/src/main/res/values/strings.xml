@@ -67,6 +67,8 @@
     <string name="amount">Amount in tomans</string>
     <string name="top_up">Top up</string>
     <string name="topup_intro">Simulated top-up. No real payment is collected.</string>
+    <string name="topup_confirming">Confirming your top-up…</string>
+    <string name="wallet_balance_error">Could not refresh the wallet balance.</string>
     <string name="pending_amount">A top-up of %1$s is awaiting confirmation. Retry to recover its result.</string>
     <string name="retry_topup">Retry this top-up</string>
     <string name="transactions">Transactions</string>

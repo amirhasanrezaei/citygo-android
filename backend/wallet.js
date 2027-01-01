@@ -5,12 +5,26 @@ import { fail, integer, page, paged } from './validation.js';
 const ledgerFields = 'id, amount, kind, status, balance_after AS balanceAfter, created_at AS createdAt';
 const maxBalance = 1_000_000_000_000;
 
-export function postTransaction(db, accountId, kind, inputAmount, key) {
+function validateKey(key) {
   if (typeof key !== 'string' || !/^[a-zA-Z0-9_-]{8,80}$/.test(key)) fail(400, 'invalid_key');
+}
+
+function findReceipt(db, accountId, key) {
+  return db.prepare(`SELECT ${ledgerFields} FROM ledger WHERE account_id=? AND request_key=?`).get(accountId, key);
+}
+
+export function topUpResult(db, accountId, key) {
+  validateKey(key);
+  const receipt = findReceipt(db, accountId, key);
+  return { receipt: receipt?.kind === 'topup' ? receipt : null };
+}
+
+export function postTransaction(db, accountId, kind, inputAmount, key) {
+  validateKey(key);
   if (kind !== 'topup' && kind !== 'withdrawal') fail(400, 'invalid_input');
   const amount = integer(inputAmount, 1, MAX_AMOUNT);
   return transaction(db, () => {
-    const existing = db.prepare(`SELECT ${ledgerFields} FROM ledger WHERE account_id=? AND request_key=?`).get(accountId, key);
+    const existing = findReceipt(db, accountId, key);
     if (existing) {
       if (existing.kind !== kind || existing.amount !== amount) fail(409, 'key_conflict');
       return existing;

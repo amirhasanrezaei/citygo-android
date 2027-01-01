@@ -4,6 +4,8 @@ import android.os.SystemClock
 import android.util.Log
 import com.citygo.app.BuildConfig
 import com.citygo.app.domain.CityGoError
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
 import okhttp3.Callback
@@ -37,7 +39,7 @@ class Api(client: OkHttpClient) {
     private class Attempt {
         var openedConnection = false
         var reusedConnection = false
-        var retried = false
+        var droppedConnection = false
     }
 
     private val http = client.newBuilder()
@@ -49,30 +51,10 @@ class Api(client: OkHttpClient) {
             override fun connectionAcquired(call: Call, connection: Connection) {
                 call.request().tag(Attempt::class.java)?.let { it.reusedConnection = !it.openedConnection }
             }
-        })
-        .addInterceptor { chain ->
-            val request = chain.request()
-            val attempt = request.tag(Attempt::class.java)
-            try {
-                chain.proceed(request)
-            } catch (error: IOException) {
-                // A peer may close a pooled connection between acquisition and reading headers.
-                // Retry only a read that used such a connection, once; never replay mutations.
-                if (request.method != "GET" || attempt?.reusedConnection != true ||
-                    chain.call().isCanceled() || !error.connectionDropped()) throw error
-                attempt.retried = true
-                if (BuildConfig.DEBUG) {
-                    Log.d(TAG, "GET ${request.url.encodedPath} trace=${request.header("X-CityGo-Trace")} " +
-                        "retry=pooled_disconnect exception=${error.javaClass.simpleName} cause=${error.cause?.javaClass?.simpleName}")
-                }
-                attempt.reusedConnection = false
-                chain.proceed(request)
-            }
-        }.build()
+        }).build()
 
-    // OTP delivery, verification, and logout are single-attempt writes. Give them a
-    // separate pool that never retains idle sockets rather than replaying a POST on EOF.
-    private val authenticationHttp = http.newBuilder()
+    // Bypass the regular idle pool for sensitive writes and the single read retry.
+    private val freshHttp = http.newBuilder()
         .connectionPool(ConnectionPool(0, 1, TimeUnit.MINUTES))
         .retryOnConnectionFailure(false)
         .build()
@@ -80,34 +62,45 @@ class Api(client: OkHttpClient) {
     suspend fun call(
         origin: String, path: String, token: String? = null, method: String = "GET",
         body: JSONObject? = null, params: Map<String, String> = emptyMap(), key: String? = null,
-    ): JSONObject = suspendCancellableCoroutine { continuation ->
+    ): JSONObject {
         val url = origin.toHttpUrl().newBuilder().apply {
             path.split('/').forEach { addPathSegment(it) }
             params.forEach { (name, value) -> addQueryParameter(name, value) }
         }.build()
         val trace = if (BuildConfig.DEBUG) UUID.randomUUID().toString() else null
-        val attempt = Attempt()
-        val started = SystemClock.elapsedRealtime()
-        fun log(result: String) {
-            if (trace != null) {
-                Log.d(TAG, "$method ${url.encodedPath} trace=$trace ${SystemClock.elapsedRealtime() - started}ms " +
-                    "pooled=${attempt.reusedConnection} retried=${attempt.retried} $result")
-            }
-        }
-        val authenticationWrite = method == "POST" && path in AUTHENTICATION_WRITES
+        val singleAttemptWrite = method == "POST" && path in SINGLE_ATTEMPT_WRITES
         val payload = if (method == "GET") null else (body ?: JSONObject()).toString().toRequestBody(JSON)
         val request = Request.Builder().url(url).apply {
-            tag(Attempt::class.java, attempt)
             trace?.let { header("X-CityGo-Trace", it) }
             token?.let { header("Authorization", "Bearer $it") }
             key?.let { header("Idempotency-Key", it) }
-            method(method, if (authenticationWrite) requireNotNull(payload).oneShot() else payload)
+            method(method, if (singleAttemptWrite) requireNotNull(payload).oneShot() else payload)
         }.build()
-        val transport = if (authenticationWrite) authenticationHttp else http
-        val call = transport.newCall(request)
+        val attempt = Attempt()
+        return try {
+            exchange(request, if (singleAttemptWrite) freshHttp else http, attempt)
+        } catch (error: CityGoError) {
+            if (method != "GET" || !attempt.reusedConnection || !attempt.droppedConnection) throw error
+            currentCoroutineContext().ensureActive()
+            exchange(request, freshHttp, Attempt(), retried = true)
+        }
+    }
+
+    private suspend fun exchange(request: Request, client: OkHttpClient, attempt: Attempt, retried: Boolean = false):
+        JSONObject = suspendCancellableCoroutine { continuation ->
+        val trace = request.header("X-CityGo-Trace")
+        val started = SystemClock.elapsedRealtime()
+        fun log(result: String) {
+            if (trace != null) {
+                Log.d(TAG, "${request.method} ${request.url.encodedPath} trace=$trace ${SystemClock.elapsedRealtime() - started}ms " +
+                    "pooled=${attempt.reusedConnection} retried=$retried $result")
+            }
+        }
+        val call = client.newCall(request.newBuilder().tag(Attempt::class.java, attempt).build())
         continuation.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
+                attempt.droppedConnection = !call.isCanceled() && e.connectionDropped()
                 log("status=- exception=${e.javaClass.simpleName} canceled=${!continuation.isActive} cause=${e.cause?.javaClass?.simpleName}")
                 if (continuation.isActive) continuation.resumeWithException(CityGoError(e.transportError()))
             }
@@ -135,7 +128,7 @@ class Api(client: OkHttpClient) {
     private companion object {
         const val TAG = "CityGoHttp"
         val JSON = "application/json; charset=utf-8".toMediaType()
-        val AUTHENTICATION_WRITES = setOf("otp/request", "otp/verify", "logout")
+        val SINGLE_ATTEMPT_WRITES = setOf("otp/request", "otp/verify", "logout", "wallet/topup")
     }
 }
 

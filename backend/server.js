@@ -7,7 +7,7 @@ import { cart, editFood, editRestaurant, menu, restaurantFor, search, updateCart
 import { openDatabase, transaction } from './database.js';
 import { pendingNotifications, queueNotifications, startPushDispatcher } from './notifications.js';
 import { ApiError, fail, text } from './validation.js';
-import { postTransaction, wallet } from './wallet.js';
+import { postTransaction, topUpResult, wallet } from './wallet.js';
 
 async function jsonBody(request) {
   const chunks = [];
@@ -56,6 +56,7 @@ export function createApi(db, options) {
         db.prepare('DELETE FROM sessions WHERE token_hash=?').run(sessionHash);
         return { ok: true };
       case 'GET /wallet': return wallet(db, id, url);
+      case 'GET /wallet/topup': return topUpResult(db, id, request.headers['idempotency-key']);
       case 'POST /wallet/topup': return postTransaction(db, id, 'topup', body.amount, request.headers['idempotency-key']);
       case 'POST /wallet/test-withdrawal':
         if (!options.development) fail(404, 'not_found');

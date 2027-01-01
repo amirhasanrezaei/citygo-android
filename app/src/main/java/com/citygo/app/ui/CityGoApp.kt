@@ -26,6 +26,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.LoadState
@@ -98,7 +99,8 @@ fun CityGoApp(model: CityGoViewModel, canNotify: () -> Boolean, wakeNotification
                         val error = state.error
                         if (error != null && state.editor == null && !state.editingOrigin) {
                             InlineNotice(stringResource(message(error)), Modifier.padding(horizontal = Space.normal),
-                                 if (account != null && error in setOf("offline", "timeout", "interrupted", "server_error", "stale_menu", "food_unavailable") &&
+                                 if (account != null && error in setOf("offline", "timeout", "interrupted", "server_error",
+                                         "stale_menu", "food_unavailable", "wallet_balance_error") &&
                                     state.screen in setOf(Screen.HOME, Screen.CART, Screen.WALLET, Screen.MENU, Screen.PROFILE))
                                     ({ send(Event.Refresh) }) else null)
                         }
@@ -159,6 +161,7 @@ internal fun message(code: String): Int = when (code) {
     "food_unavailable" -> R.string.error_food
     "cart_full" -> R.string.error_cart_full
     "pending_topup" -> R.string.error_pending
+    "wallet_balance_error" -> R.string.wallet_balance_error
     "balance_limit" -> R.string.status_limit
     "insufficient_funds" -> R.string.status_insufficient
     "added" -> R.string.added
@@ -181,10 +184,17 @@ internal fun message(code: String): Int = when (code) {
 @Composable internal fun Field(value: String, label: Int, change: (String) -> Unit,
     type: KeyboardType = KeyboardType.Text, singleLine: Boolean = true, enabled: Boolean = true,
     submit: (() -> Unit)? = null,
+) = Field(value, stringResource(label), change, type, singleLine, enabled, submit)
+
+@Composable internal fun Field(value: String, label: String, change: (String) -> Unit,
+    type: KeyboardType = KeyboardType.Text, singleLine: Boolean = true, enabled: Boolean = true,
+    submit: (() -> Unit)? = null,
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
+    val style = LocalTextStyle.current
     OutlinedTextField(value = value, onValueChange = change, modifier = Modifier.fillMaxWidth(),
-        label = { Text(stringResource(label)) }, shape = MaterialTheme.shapes.medium,
+        label = { Text(label) }, shape = MaterialTheme.shapes.medium,
+        textStyle = if (type == KeyboardType.Email) style.copy(textDirection = TextDirection.Ltr) else style,
         singleLine = singleLine, maxLines = if (singleLine) 1 else 4, enabled = enabled,
         keyboardOptions = KeyboardOptions(keyboardType = type, imeAction = if (submit == null) ImeAction.Default else ImeAction.Search),
         keyboardActions = KeyboardActions(onSearch = { keyboard?.hide(); submit?.invoke() }))

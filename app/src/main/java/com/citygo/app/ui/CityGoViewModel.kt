@@ -27,6 +27,7 @@ data class UiState(
     val query: String = "", val searchType: SearchType = SearchType.RESTAURANTS,
     val restaurantId: Long? = null, val restaurant: Restaurant? = null, val cart: Cart? = null,
     val balance: Long? = null, val amount: String = "", val pending: PendingTopUp? = null,
+    val toppingUp: Boolean = false,
     val revision: Int = 0,
     val editor: Editor? = null,
     val online: Boolean = true, val loading: Boolean = false, val busy: Boolean = false,
@@ -169,12 +170,18 @@ class CityGoViewModel(private val repository: CityGoRepository, private val save
                 updateCart(session, event.id, event.quantity)
             }
             is Event.Amount -> update { copy(amount = event.value, error = null) }
-            Event.TopUp, Event.RetryTopUp -> if (session != null) perform {
-                repository.topUp(session, if (event == Event.TopUp) moneyInput(current.amount) else null)
-                update { copy(amount = "", revision = revision + 1) }
-                val balance = repository.balance(session)
-                update { copy(balance = balance) }
-                messages.send("topup_done")
+            Event.TopUp, Event.RetryTopUp -> if (session != null && current.screen == Screen.WALLET) {
+                perform(afterSuccess = { refresh() }) {
+                    val amount = if (event == Event.TopUp) moneyInput(current.amount) else null
+                    update { copy(toppingUp = true) }
+                    try {
+                        if (!repository.topUp(session, amount)) return@perform
+                        update { copy(amount = "", pending = null) }
+                        messages.send("topup_done")
+                    } finally {
+                        update { copy(toppingUp = false) }
+                    }
+                }
             }
             is Event.Language -> perform { repository.language(event.value) }
             is Event.Theme -> perform { repository.theme(event.value) }
@@ -200,10 +207,11 @@ class CityGoViewModel(private val repository: CityGoRepository, private val save
         val current = state.value
         if (current.busy || !allowed(screen, current.account?.role)) return
         if (screen == Screen.MENU && current.account?.role == Role.CUSTOMER && restaurantId == null) return
+        if (screen == current.screen && restaurantId == current.restaurantId) return
         loader?.cancel()
         update { copy(screen = screen, restaurantId = restaurantId, restaurant = null, cart = null,
             balance = null, error = null, editor = null, loading = false, editingOrigin = false) }
-        if (screen != Screen.EXPLORE) refresh()
+        if (screen != Screen.EXPLORE) refresh(reloadLedger = false)
     }
 
     private fun allowed(screen: Screen, role: Role?): Boolean = when (screen) {
@@ -224,34 +232,43 @@ class CityGoViewModel(private val repository: CityGoRepository, private val save
         }
     }
 
-    private fun refresh() {
+    private fun refresh(reloadLedger: Boolean = true) {
         val current = state.value
         val session = current.session ?: return
         if (current.busy) return
         loader?.cancel()
         if (current.screen == Screen.EXPLORE) { update { copy(revision = revision + 1) }; return }
         if (current.screen !in setOf(Screen.HOME, Screen.PROFILE, Screen.MENU, Screen.WALLET, Screen.CART)) return
-        update { copy(loading = true, error = null) }
+        update { copy(loading = true, error = null,
+            revision = if (screen == Screen.WALLET && reloadLedger) revision + 1 else revision) }
         loader = viewModelScope.launch {
             try {
                 when (current.screen) {
                     Screen.HOME, Screen.PROFILE -> repository.profile(session)
                     Screen.MENU -> {
                         val restaurant = repository.restaurant(session, current.restaurantId)
+                        ensureActive()
                         update { if (this.restaurant == null || restaurant.version >= this.restaurant.version)
                             copy(restaurant = restaurant, revision = revision + 1) else this }
                     }
                     Screen.WALLET -> {
                         val balance = repository.balance(session)
-                        update { copy(balance = balance, revision = revision + 1) }
+                        ensureActive()
+                        update { copy(balance = balance) }
                     }
-                    Screen.CART -> { val cart = repository.cart(session); update { copy(cart = cart) } }
+                    Screen.CART -> {
+                        val cart = repository.cart(session)
+                        ensureActive()
+                        update { copy(cart = cart) }
+                    }
                     else -> Unit
                 }
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
                 ensureActive()
-                handle(error, session)
+                if (current.screen == Screen.WALLET && (error as? CityGoError)?.status != 401) {
+                    update { copy(error = "wallet_balance_error") }
+                } else handle(error, session)
             } finally {
                 if (isActive) update { copy(loading = false) }
             }
@@ -280,23 +297,31 @@ class CityGoViewModel(private val repository: CityGoRepository, private val save
 
     private fun replaceMenu(restaurant: Restaurant) = update { copy(restaurant = restaurant, revision = revision + 1) }
 
-    private fun perform(action: suspend () -> Unit) {
+    private fun perform(afterSuccess: (() -> Unit)? = null, action: suspend () -> Unit) {
         val current = state.value
         if (current.busy) return
         loader?.cancel()
         update { copy(busy = true, loading = false, error = null) }
         viewModelScope.launch {
-            try { action() }
-            catch (error: Exception) {
+            val succeeded = try {
+                action()
+                true
+            } catch (error: Exception) {
                 if (error is CancellationException) throw error
                 handle(error, current.session)
+                false
             } finally { update { copy(busy = false) } }
+            if (succeeded) afterSuccess?.invoke()
         }
     }
 
     private suspend fun handle(error: Exception, session: Session?) {
         if (error is CityGoError && error.status == 401 && session != null) repository.expire(session)
-        else update { copy(error = (error as? CityGoError)?.code ?: "server_error") }
+        else {
+            val code = (error as? CityGoError)?.code ?: "server_error"
+            // The durable pending top-up supplies its own amount and recovery action.
+            if (code != "topup_unconfirmed") update { copy(error = code) }
+        }
     }
 
     private fun startResendTimer(seconds: Int) {

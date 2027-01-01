@@ -110,17 +110,65 @@ class AndroidRepository(
     )
 
     override fun pendingTopUp(session: Session) = local.pending(session)
-    override suspend fun topUp(session: Session, amount: Long?) = walletLock.withLock {
+    override suspend fun topUp(session: Session, amount: Long?): Boolean = walletLock.withLock {
         val pending = local.pending(session).first()
-        val operation = if (amount == null) pending ?: return@withLock else {
+        val operation = if (amount == null) pending ?: return@withLock false else {
             if (pending != null) throw CityGoError("pending_topup")
             PendingTopUp(UUID.randomUUID().toString(), amount).also { local.pending(session, it) }
         }
-        val result = call(session, "wallet/topup", "POST", json("amount" to operation.amount), key = operation.key)
+        val status = if (amount == null) recoverTopUp(session, operation) else {
+            try {
+                submitTopUp(session, operation)
+            } catch (error: CityGoError) {
+                if (error.status == 401) throw error
+                if (error.status == 400 && error.code in setOf("invalid_input", "invalid_key")) {
+                    local.pending(session, null)
+                    throw error
+                }
+                if (!error.isUncertainTopUp()) throw CityGoError("topup_unconfirmed")
+                recoverTopUp(session, operation)
+            }
+        }
         local.pending(session, null)
-        val status = result.getString("status")
         if (status != "succeeded") throw CityGoError(status)
+        true
     }
+
+    private suspend fun submitTopUp(session: Session, pending: PendingTopUp) =
+        call(session, "wallet/topup", "POST", json("amount" to pending.amount), key = pending.key).topUpStatus(pending)
+
+    private suspend fun findTopUp(session: Session, pending: PendingTopUp): String? {
+        try {
+            val result = call(session, "wallet/topup", key = pending.key)
+            if (result.has("receipt") && result.isNull("receipt")) return null
+            return result.optJSONObject("receipt")?.topUpStatus(pending) ?: throw CityGoError("topup_unconfirmed")
+        } catch (error: CityGoError) {
+            if (error.status == 401) throw error
+            throw CityGoError("topup_unconfirmed")
+        }
+    }
+
+    private suspend fun recoverTopUp(session: Session, pending: PendingTopUp): String {
+        findTopUp(session, pending)?.let { return it }
+        // A missing receipt permits one replay of the exact operation. The original
+        // request might still commit, so the server must deduplicate both writes.
+        return try {
+            submitTopUp(session, pending)
+        } catch (error: CityGoError) {
+            if (error.status == 401) throw error
+            if (!error.isUncertainTopUp()) throw CityGoError("topup_unconfirmed")
+            findTopUp(session, pending) ?: throw CityGoError("topup_unconfirmed")
+        }
+    }
+
+    private fun JSONObject.topUpStatus(pending: PendingTopUp): String {
+        val status = optString("status")
+        if (optString("kind") != "topup" || optLong("amount", -1) != pending.amount ||
+            status !in setOf("succeeded", "balance_limit")) throw CityGoError("topup_unconfirmed")
+        return status
+    }
+
+    private fun CityGoError.isUncertainTopUp() = status == 0 || status == 408 || status in 200..299 || status >= 500
 
     override suspend fun testNotification(session: Session) {
         call(session, "notifications/test", "POST", json("delay" to 10))

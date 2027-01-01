@@ -4,6 +4,9 @@ import android.os.SystemClock
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.style.ResolvedTextDirection
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -15,6 +18,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.FixMethodOrder
 import org.junit.Rule
 import org.koin.core.component.KoinComponent
@@ -250,9 +254,6 @@ class PhaseOneDeviceTest : KoinComponent {
         exists("100,000 toman")
         setField("Amount in tomans", "23456")
         tap("Top up")
-        exists("The connection was interrupted. Try again.")
-        device.activityRule.scenario.recreate()
-        tap("Retry this top-up")
         exists("123,456 toman")
         tap("Back")
         tap("Settings")
@@ -343,6 +344,186 @@ class PhaseOneDeviceTest : KoinComponent {
         exists("0 toman")
         tap("Back")
         signOut()
+    }
+
+    @Test fun profileEditorUsesAppLanguageInBothDirectionsAndPersistsEdits() {
+        configureOrigin()
+        signIn("09120000009")
+        exists("Hello, CityGo member")
+        tap("Settings")
+        tap("Persian")
+        try {
+            tap("بازگشت")
+            tap("پروفایل")
+            tap("ویرایش پروفایل")
+            checkProfileDialog(rtl = true, title = "ویرایش پروفایل", name = "نام",
+                email = "ایمیل (اختیاری)", save = "ذخیره", cancel = "انصراف")
+            setField("ایمیل (اختیاری)", "invalid-email")
+            tap("ذخیره")
+            exists("مقادیر ورودی را بررسی کنید و دوباره تلاش کنید.")
+            setField("نام", "آزمایش سیتی‌گو")
+            setField("ایمیل (اختیاری)", "profile@example.com")
+            assertEmailDirection("ایمیل (اختیاری)", "profile@example.com")
+            tap("ذخیره")
+            awaitUi("Persian profile editor to close") { device.onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty() }
+            exists("آزمایش سیتی‌گو")
+            device.activityRule.scenario.recreate()
+            exists("profile@example.com")
+        } finally {
+            // Restore the test installation's language even when an assertion fails.
+            runBlocking { repository.language("en") }
+        }
+        tap("Edit profile")
+        checkProfileDialog(rtl = false, title = "Edit profile", name = "Name",
+            email = "Email (optional)", save = "Save", cancel = "Cancel")
+        assertEmailDirection("Email (optional)", "profile@example.com")
+        setField("Name", "CityGo Test Member")
+        tap("Save")
+        awaitUi("English profile editor to close") { device.onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty() }
+        exists("CityGo Test Member")
+        tap("Back")
+        exists("Hello, CityGo Test Member")
+    }
+
+    private fun checkProfileDialog(rtl: Boolean, title: String, name: String, email: String, save: String, cancel: String) {
+        val inDialog = hasAnyAncestor(isDialog())
+        device.onNode(hasText(title) and inDialog).assertIsDisplayed()
+        device.onNode(hasText(name) and hasSetTextAction() and inDialog).assertIsDisplayed()
+        device.onNode(hasText(email) and hasSetTextAction() and inDialog).assertIsDisplayed()
+        val saveBounds = device.onNode(hasText(save) and hasClickAction() and inDialog).getUnclippedBoundsInRoot()
+        val cancelBounds = device.onNode(hasText(cancel) and hasClickAction() and inDialog).getUnclippedBoundsInRoot()
+        assertEquals(rtl, saveBounds.left < cancelBounds.left)
+    }
+
+    private fun assertEmailDirection(label: String, value: String) {
+        val layouts = mutableListOf<TextLayoutResult>()
+        device.onNode(hasText(label) and hasSetTextAction()).performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+            assertTrue(it(layouts))
+        }
+        val layout = layouts.single { it.layoutInput.text.text == value }
+        assertEquals(TextDirection.Ltr, layout.layoutInput.style.textDirection)
+        assertEquals(ResolvedTextDirection.Ltr, layout.getParagraphDirection(0))
+    }
+
+    @Test fun walletTopUpsRecoverSafelyAndKeepBalanceRefreshSeparate() {
+        configureOrigin()
+        signIn("09120000007")
+        tap("Wallet")
+        exists("0 toman")
+        try {
+            setWalletFault("reject-reused", reset = true)
+            runBlocking { api.call(testOrigin, "fixture/warm") }
+            topUp("100000")
+            exists("100,000 toman")
+            assertWalletAttempts(posts = 1, lookups = 0)
+            assertEquals(0, walletState().getInt("reusedPosts"))
+
+            setWalletFault("drop-before-commit", reset = true)
+            topUp("20000")
+            exists("120,000 toman")
+            assertWalletAttempts(posts = 2, lookups = 1)
+
+            setWalletFault("none", reset = true)
+            topUp("23456")
+            exists("143,456 toman")
+            assertWalletAttempts(posts = 1, lookups = 1)
+
+            setWalletFault("hold-confirmation", reset = true)
+            topUp("30000")
+            exists("A top-up of 30,000 toman is awaiting confirmation. Retry to recover its result.")
+            device.onAllNodesWithText("The connection was interrupted. Try again.").assertCountEquals(0)
+            tap("Retry this top-up")
+            awaitUi("another unavailable result lookup") { walletState().getInt("lookups") >= 2 }
+            assertWalletAttempts(posts = 1, lookups = 2)
+            device.activityRule.scenario.recreate()
+            exists("Retry this top-up")
+            setWalletFault("none")
+            tap("Retry this top-up")
+            exists("173,456 toman")
+            assertWalletAttempts(posts = 1, lookups = 3)
+
+            setWalletFault("balance-error", reset = true)
+            topUp("1000")
+            exists("Wallet topped up.")
+            exists("Could not refresh the wallet balance.")
+            exists("173,456 toman")
+            device.onAllNodesWithText("Retry this top-up").assertCountEquals(0)
+            tap("Retry")
+            exists("174,456 toman")
+            awaitUi("wallet balance error to clear") {
+                device.onAllNodesWithText("Could not refresh the wallet balance.").fetchSemanticsNodes().isEmpty()
+            }
+            assertWalletAttempts(posts = 1, lookups = 0)
+            val result = runBlocking {
+                val session = requireNotNull(repository.preferences.first().session)
+                api.call(session.origin, "wallet", session.token)
+            }
+            assertEquals(174456, result.getInt("balance"))
+            assertEquals(5, result.getJSONArray("items").length())
+        } finally {
+            setWalletFault("none")
+        }
+    }
+
+    @Test fun walletNavigationCancelsPendingReadsAndHomeCanRetryItsOwnFailure() {
+        configureOrigin()
+        signIn("09120000008")
+        exists("Hello, CityGo member")
+        try {
+            setWalletFault("hold-reads", reset = true)
+            tap("Wallet")
+            awaitUi("initial wallet balance request") { walletState().getInt("balanceReads") == 1 }
+            tap("Back")
+            exists("Hello, CityGo member")
+            awaitUi("Wallet request to close") { walletState().getInt("canceledWalletReads") > 0 }
+            device.onAllNodesWithText("Retry").assertCountEquals(0)
+            awaitUi("single Home profile request") { walletState().getInt("profileReads") == 1 }
+
+            setWalletFault("profile-error", reset = true)
+            tap("Wallet")
+            exists("0 toman")
+            tap("Back")
+            exists("Something went wrong. Try again.")
+            tap("Retry")
+            awaitUi("Home to recover independently") {
+                device.onAllNodesWithText("Something went wrong. Try again.").fetchSemanticsNodes().isEmpty()
+            }
+            assertEquals(2, walletState().getInt("profileReads"))
+
+            setWalletFault("none", reset = true)
+            repeat(3) {
+                tap("Wallet")
+                exists("0 toman")
+                tap("Back")
+                exists("Hello, CityGo member")
+            }
+            awaitUi("one profile read for each return to Home") { walletState().getInt("profileReads") == 3 }
+            assertEquals(3, walletState().getInt("balanceReads"))
+            device.onAllNodesWithText("Retry").assertCountEquals(0)
+        } finally {
+            setWalletFault("none")
+        }
+    }
+
+    private fun topUp(amount: String) {
+        setField("Amount in tomans", amount)
+        tap("Top up")
+    }
+
+    private fun setWalletFault(fault: String, reset: Boolean = false) = runBlocking {
+        val params = if (reset) mapOf("fault" to fault, "reset" to "true") else mapOf("fault" to fault)
+        api.call(testOrigin, "fixture/wallet-fault", method = "POST", params = params)
+        Unit
+    }
+
+    private fun walletState() = runBlocking { api.call(testOrigin, "fixture/wallet-state") }
+
+    private fun assertWalletAttempts(posts: Int, lookups: Int) {
+        val state = walletState()
+        assertEquals(posts, state.getInt("posts"))
+        assertEquals(lookups, state.getInt("lookups"))
+        assertEquals(1, state.getInt("postKeys"))
+        if (lookups > 0) assertTrue(state.getBoolean("sameKey"))
     }
 
     private fun signOut() {

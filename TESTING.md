@@ -13,8 +13,8 @@ On Windows, use `npm.cmd` and `.\gradlew.bat`. Before running instrumentation, s
 
 ## Phase 1 regression milestone
 
-The last recorded milestone passed 20 backend tests and subtests, 4 Android local tests, and 12 Android emulator tests. The debug APK built and lint reported no errors.
+The last recorded milestone passed 23 backend tests and subtests, 4 Android local tests, and 15 Android emulator tests. The debug APK built and lint reported no errors.
 
-Coverage includes OTP and session handling, role and menu permissions, discovery paging, cart and wallet behavior (including concurrent withdrawals and retries), account-scoped notifications, localization, and the server address editor.
+Coverage includes OTP and session handling, role and menu permissions, discovery paging, cart and wallet behavior, development notification isolation, localization, and the server address editor. The emulator suite also covers bilingual profile editing, stale connections, top-up recovery before and after a commit, and cancellation when leaving Wallet.
 
 Update this summary at meaningful milestones. Keep detailed QA notes and raw evidence local, as described in [AGENTS.md](AGENTS.md).

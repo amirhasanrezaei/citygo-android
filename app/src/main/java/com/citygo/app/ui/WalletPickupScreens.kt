@@ -38,7 +38,9 @@ import java.util.Date
                 Heading(stringResource(R.string.top_up))
                 Detail(stringResource(R.string.topup_intro))
                 val pending = state.pending
-                if (pending == null) {
+                if (state.toppingUp) {
+                    Detail(stringResource(R.string.topup_confirming))
+                } else if (pending == null) {
                     Field(state.amount, R.string.amount, { send(Event.Amount(it)) }, KeyboardType.Number, enabled = !state.busy)
                     Action(R.string.top_up, !state.busy && state.amount.isNotBlank()) { send(Event.TopUp) }
                 } else {

@@ -20,6 +20,13 @@ let authenticationFault;
 let verificationRequests = 0;
 let timedOutSearch = false;
 let catalogOffline = false;
+let walletFault;
+let walletStats;
+function resetWalletStats() {
+  walletStats = { posts: 0, reusedPosts: 0, lookups: 0, profileReads: 0, balanceReads: 0,
+    canceledWalletReads: 0, postKeys: new Set(), lookupKeys: new Set() };
+}
+resetWalletStats();
 api.on('request', (request, response) => {
   const url = new URL(request.url, 'http://127.0.0.1');
   const reused = seenSockets.has(request.socket);
@@ -75,7 +82,8 @@ api.on('request', (request, response) => {
   }
   if (url.pathname === '/fixture/warm') {
     warmedSockets.add(request.socket);
-    reply({});
+    if (url.searchParams.has('hold')) setTimeout(() => reply({}), 250);
+    else reply({});
     return;
   }
   if (url.pathname === '/fixture/disconnect') {
@@ -108,16 +116,77 @@ api.on('request', (request, response) => {
     response.end(JSON.stringify({ ids }));
     return;
   }
+  if (request.method === 'POST' && url.pathname === '/fixture/wallet-fault') {
+    walletFault = url.searchParams.get('fault');
+    if (url.searchParams.has('reset')) resetWalletStats();
+    reply({});
+    return;
+  }
+  if (url.pathname === '/fixture/wallet-state') {
+    const { postKeys, lookupKeys, ...counts } = walletStats;
+    reply({ ...counts, postKeys: postKeys.size, lookupKeys: lookupKeys.size,
+      sameKey: postKeys.size === 1 && lookupKeys.size === 1 && postKeys.has([...lookupKeys][0]) });
+    return;
+  }
+  if (request.method === 'GET' && url.pathname === '/wallet') {
+    const stats = walletStats;
+    if (url.searchParams.get('limit') === '1') stats.balanceReads++;
+    if (walletFault === 'hold-reads') {
+      response.on('close', () => {
+        if (!response.writableFinished) {
+          stats.canceledWalletReads++;
+          fault('wallet_read_canceled');
+        }
+      });
+      return; // The test leaves Wallet while its reads are still in flight.
+    }
+    if (walletFault === 'balance-error' && stats.posts > 0 && url.searchParams.get('limit') === '1') {
+      walletFault = undefined;
+      fault('balance_read_error', 503);
+      reply({ error: 'server_error' }, 503);
+      return;
+    }
+  }
+  if (request.method === 'GET' && url.pathname === '/me') {
+    walletStats.profileReads++;
+    if (walletFault === 'profile-error') {
+      walletFault = undefined;
+      fault('profile_http_503', 503);
+      reply({ error: 'server_error' }, 503);
+      return;
+    }
+  }
   if (url.pathname === '/wallet/topup') {
-    const end = response.end.bind(response);
-    response.end = payload => {
-      const key = request.headers['idempotency-key'];
-      const receipt = JSON.parse(payload);
-      if (receipt.amount === 23456 && !droppedWalletKeys.has(key)) {
-        droppedWalletKeys.add(key);
+    const key = request.headers['idempotency-key'];
+    if (request.method === 'GET') {
+      walletStats.lookups++;
+      walletStats.lookupKeys.add(key);
+      if (walletFault === 'hold-confirmation') {
+        fault('topup_lookup_unavailable', 503);
+        reply({ error: 'server_error' }, 503);
+        return;
+      }
+    } else if (request.method === 'POST') {
+      walletStats.posts++;
+      if (reused) walletStats.reusedPosts++;
+      walletStats.postKeys.add(key);
+      if ((walletFault === 'reject-reused' && reused) ||
+          (walletFault === 'drop-before-commit' && walletStats.posts === 1)) {
+        fault(reused ? 'topup_stale_socket_before_commit' : 'topup_disconnected_before_commit');
         response.destroy();
-      } else end(payload);
-    };
+        return;
+      }
+      const end = response.end.bind(response);
+      response.end = payload => {
+        const receipt = JSON.parse(payload);
+        if (response.statusCode === 200 &&
+            (walletFault === 'hold-confirmation' || receipt.amount === 23456) && !droppedWalletKeys.has(key)) {
+          droppedWalletKeys.add(key);
+          fault('topup_committed_response_lost', 200);
+          response.destroy();
+        } else end(payload);
+      };
+    }
   }
   if (url.pathname === '/search' && catalogOffline) {
     fault('catalog_offline');

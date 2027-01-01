@@ -63,6 +63,7 @@ interface CityGoRepository {
     suspend fun balance(session: Session): Long
     fun ledger(session: Session): Flow<PagingData<WalletEntry>>
     fun pendingTopUp(session: Session): Flow<PendingTopUp?>
-    suspend fun topUp(session: Session, amount: Long?)
+    // Returns false when asked to recover a top-up that is no longer pending.
+    suspend fun topUp(session: Session, amount: Long?): Boolean
     suspend fun testNotification(session: Session)
 }

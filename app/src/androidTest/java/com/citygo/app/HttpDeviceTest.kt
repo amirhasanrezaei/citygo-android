@@ -3,6 +3,8 @@ package com.citygo.app
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.citygo.app.data.Api
 import com.citygo.app.domain.CityGoError
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import org.json.JSONObject
@@ -21,7 +23,8 @@ class HttpDeviceTest {
     private val origin = "http://127.0.0.1:8081"
 
     @Test fun replaysOnlyAReadThatLostItsPooledConnection() = runBlocking {
-        api.call(origin, "fixture/warm")
+        // Leave multiple idle sockets; retrying through the original pool can hit another stale one.
+        List(3) { async { api.call(origin, "fixture/warm", params = mapOf("hold" to "true")) } }.awaitAll()
         assertTrue(api.call(origin, "fixture/disconnect").getBoolean("fresh"))
 
         api.call(origin, "fixture/warm")

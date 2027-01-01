@@ -301,6 +301,11 @@ test('Figure 5: response lost after commit, retry same key, then new key', async
   const { data: afterDrop } = await request('/wallet', { token });
   assert.equal(afterDrop.balance, 100000);
   assert.equal(afterDrop.items.length, 1);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const lookup = await request('/wallet/topup', { token, key });
+    assert.equal(lookup.status, 200);
+    assert.deepEqual(lookup.data.receipt, afterDrop.items[0]);
+  }
   const retry = await post('/wallet/topup', { amount: 100000 }, token, key);
   assert.deepEqual(retry.data, afterDrop.items[0]);
   assert.equal((await post('/wallet/topup', { amount: 1 }, token, key)).status, 409);
@@ -308,6 +313,24 @@ test('Figure 5: response lost after commit, retry same key, then new key', async
   const { data: final } = await request('/wallet', { token });
   assert.equal(final.balance, 200000);
   assert.equal(final.items.length, 2);
+});
+
+test('top-up lookup is read-only, authenticated and scoped to the owning account', async t => {
+  const { post, login, request, db } = await fixture(t);
+  const owner = await login(1);
+  const other = await login(4);
+  const key = 'private-charge-id';
+  assert.equal((await request('/wallet/topup', { key })).status, 401);
+  assert.equal((await request('/wallet/topup', { token: owner })).status, 400);
+  assert.deepEqual((await request('/wallet/topup', { token: owner, key })).data, { receipt: null });
+  assert.equal((await request('/wallet', { token: owner })).data.items.length, 0);
+  db.prepare('UPDATE accounts SET balance = 1000000000000 WHERE id=1').run();
+  const declined = await post('/wallet/topup', { amount: 1 }, owner, key);
+  assert.equal(declined.data.status, 'balance_limit');
+  assert.deepEqual((await request('/wallet/topup', { token: owner, key })).data.receipt, declined.data);
+  assert.deepEqual((await request('/wallet/topup', { token: other, key })).data, { receipt: null });
+  await post('/wallet/test-withdrawal', { amount: 1 }, owner, 'withdrawal-only-id');
+  assert.deepEqual((await request('/wallet/topup', { token: owner, key: 'withdrawal-only-id' })).data, { receipt: null });
 });
 
 test('two concurrent 80,000 withdrawals from 100,000 leave 20,000 with one success', async t => {

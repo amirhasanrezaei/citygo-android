@@ -67,6 +67,8 @@
     <string name="amount">مبلغ به تومان</string>
     <string name="top_up">افزایش موجودی</string>
     <string name="topup_intro">شارژ آزمایشی است و هزینه‌ای دریافت نمی‌شود.</string>
+    <string name="topup_confirming">در حال بررسی وضعیت شارژ…</string>
+    <string name="wallet_balance_error">به‌روزرسانی موجودی کیف پول ممکن نشد.</string>
     <string name="pending_amount">نتیجهٔ شارژ %1$s مشخص نیست. برای بازیابی نتیجه دوباره تلاش کنید.</string>
     <string name="retry_topup">تلاش دوباره برای همین شارژ</string>
     <string name="transactions">تراکنش‌ها</string>
